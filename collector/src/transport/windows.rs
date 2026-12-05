@@ -261,6 +261,23 @@ pub fn open_epson_overlapped(path:&OsStr)->io::Result<UsbPrint>{
     open_epson_handle(path,true)
 }
 
+/// Centrally managed collection: exact model + capability gate on the same
+/// exclusively opened handle. Other devices are discovered without protocol writes.
+pub fn managed_collect(path:&OsStr)->Result<Option<crate::providers::epson::st2::EpsonStatus>,String>{
+    let io=open_printer_handle(path,true).map_err(|e|e.to_string())?;
+    let raw=read_identity(&io).map_err(|e|e.to_string())?;
+    let id=super::usbprint::parse_printer_identity(&raw).map_err(str::to_owned)?;
+    println!("MANUFACTURER={}\nMODEL={}\nCOMMAND_SET={}",id.manufacturer,id.model,id.commands);
+    if !super::usbprint::is_l364_pilot(&path.to_string_lossy(),&id) {
+        println!("PROVIDER_STATUS=IDENTITY_ONLY");
+        return Ok(None);
+    }
+    require_idle().map_err(|e|e.to_string())?;
+    let status=crate::providers::epson::session::collect(io)?;
+    println!("D4_EXIT=OK");
+    Ok(Some(status))
+}
+
 pub fn identify_printer(path:&OsStr)->io::Result<()> {
     let io=open_printer_handle(path,true)?;
     let raw=read_identity(&io)?;
