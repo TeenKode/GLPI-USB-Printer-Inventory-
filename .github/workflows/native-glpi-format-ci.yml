@@ -1,0 +1,30 @@
+name: Native GLPI format CI
+on:
+  push:
+    paths:
+      - 'experiments/native-glpi/**'
+      - '.github/workflows/native-glpi-format-ci.yml'
+  pull_request:
+    paths:
+      - 'experiments/native-glpi/**'
+      - '.github/workflows/native-glpi-format-ci.yml'
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install jsonschema
+      - run: curl --fail --silent --show-error --location 'https://raw.githubusercontent.com/glpi-project/inventory_format/19e213003f82d1343bfbb304f99d38ae795c0871/inventory.schema.json' -o /tmp/glpi-schema.json
+      - run: |
+          python - <<'PY'
+          import json, pathlib, jsonschema
+          schema=json.loads(pathlib.Path('/tmp/glpi-schema.json').read_text())
+          for path in sorted(pathlib.Path('experiments/native-glpi').glob('*.json')):
+              jsonschema.validate(json.loads(path.read_text()), schema)
+              print(path, 'VALID')
+          PY
