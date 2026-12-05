@@ -33,3 +33,10 @@ jobs:
       - run: cargo +${{ matrix.toolchain }} test --locked --target ${{ matrix.target }}
       - run: cargo +${{ matrix.toolchain }} build --release --locked --target ${{ matrix.target }}
       - run: cargo +${{ matrix.toolchain }} run --release --locked --target ${{ matrix.target }} -- --version
+      - name: Upload diagnostic binary
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-${{ matrix.toolchain }}-${{ matrix.target }}
+          path: collector/target/${{ matrix.target }}/release/usb-printer-collector.exe
+          if-no-files-found: error
