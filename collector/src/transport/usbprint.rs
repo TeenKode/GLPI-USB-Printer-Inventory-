@@ -10,22 +10,35 @@ pub fn is_epson_08d1(path: &str) -> bool {
         && !s.contains('\0')
 }
 
-/// Detect all Epson USBPRINT interfaces, including non-composite devices.
-pub fn is_epson_usbprint(path: &str) -> bool {
+/// Detect Epson interface paths without authorizing I/O on them.
+pub fn is_epson_interface(path: &str, suffix:&str) -> bool {
     let s=path.to_ascii_lowercase();
-    if s.contains('\0') || !s.ends_with(USBPRINT_SUFFIX) { return false; }
+    if s.contains('\0') || !s.ends_with(suffix) { return false; }
     let Some(tail)=s.strip_prefix(r"\\?\usb#vid_04b8&pid_") else {return false;};
     let Some((hardware,instance))=tail.split_once('#') else {return false;};
-    let Some(instance)=instance.strip_suffix(USBPRINT_SUFFIX) else {return false;};
+    let Some(instance)=instance.strip_suffix(suffix) else {return false;};
     if instance.is_empty() || instance.contains('#') {return false;}
     let (pid,mi)=hardware.split_once("&mi_").map_or((hardware,None),|(p,m)|(p,Some(m)));
     pid.len()==4 && pid.bytes().all(|b|b.is_ascii_hexdigit())
         && mi.map_or(true,|m|m.len()==2 && m.bytes().all(|b|b.is_ascii_hexdigit()))
 }
 
+pub fn is_epson_usbprint(path:&str)->bool {is_epson_interface(path,USBPRINT_SUFFIX)}
+
+/// Validate a generic USBPRINT path for explicitly requested printer diagnostics.
+pub fn is_usbprint_path(path:&str)->bool {
+    let s=path.to_ascii_lowercase();
+    if s.contains('\0') || !s.ends_with(USBPRINT_SUFFIX){return false;}
+    let Some(tail)=s.strip_prefix(r"\\?\usb#vid_") else{return false;};
+    let Some((vid,_))=tail.split_once("&pid_") else{return false;};
+    if vid.len()!=4 || !vid.bytes().all(|b|b.is_ascii_hexdigit()){return false;}
+    is_epson_usbprint(&s.replacen(&format!("vid_{vid}&pid_"),"vid_04b8&pid_",1))
+}
+
 /// IEEE1284 identity is evidence of capabilities, not of counter semantics.
 #[derive(Debug,PartialEq,Eq)]
 pub struct EpsonIdentity<'a> {
+    pub manufacturer: &'a str,
     pub model: &'a str,
     pub commands: &'a str,
 }
@@ -44,7 +57,7 @@ impl EpsonIdentity<'_> {
     }
 }
 
-pub fn parse_epson_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str> {
+pub fn parse_printer_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str> {
     if raw.len()<3 {return Err("short IEEE1284 identity");}
     let payload=&raw[2..];
     let end=payload.iter().position(|&b|b==0).unwrap_or(payload.len());
@@ -69,11 +82,16 @@ pub fn parse_epson_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str> 
             if slot.replace(value.trim()).is_some(){return Err("duplicate IEEE1284 identity field");}
         }
     }
-    if !manufacturer.is_some_and(|m|m.eq_ignore_ascii_case("EPSON")) {return Err("manufacturer not confirmed");}
+    let manufacturer=manufacturer.filter(|m|!m.is_empty()).ok_or("manufacturer not identified")?;
     let model=model.filter(|m|!m.is_empty()).ok_or("model not identified")?;
-    Ok(EpsonIdentity{model,commands:commands.unwrap_or("")})
+    Ok(EpsonIdentity{manufacturer,model,commands:commands.unwrap_or("")})
 }
 
+pub fn parse_epson_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str> {
+    let id=parse_printer_identity(raw)?;
+    if !id.manufacturer.eq_ignore_ascii_case("EPSON"){return Err("manufacturer not confirmed");}
+    Ok(id)
+}
 pub fn epson_d4_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str> {
     let id=parse_epson_identity(raw)?;
     if !id.has("D4") || !id.has("BDC"){return Err("D4/BDC not advertised");}
@@ -138,6 +156,17 @@ mod tests {
         let mut raw=packet("MFG:EPSON;MDL:L3250;CMD:BDC,D4;");
         raw[1]+=1;
         assert!(parse_epson_identity(&raw).is_err());
+    }
+    #[test]
+    fn generic_printer_and_additional_interface_paths(){
+        let p=format!(r"\\?\USB#VID_03F0&PID_1234#instance{}",USBPRINT_SUFFIX);
+        assert!(is_usbprint_path(&p));
+        assert!(!is_epson_usbprint(&p));
+        assert!(!is_usbprint_path(&p.replace("03F0","XYZ0")));
+        let suffix="#{a5cd7fef-35b7-11d0-b420-00c04f79aaf1}";
+        let p=format!(r"\\?\USB#VID_04B8&PID_1234&MI_02#instance{suffix}");
+        assert!(is_epson_interface(&p,suffix));
+        assert!(!is_usbprint_path(&p));
     }
     #[test]
     fn multisz() {
