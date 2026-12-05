@@ -58,12 +58,26 @@ jobs:
           $discovery = & $exe --list-usb
           if ($LASTEXITCODE -ne 0) { throw 'Discovery failed' }
           if ($discovery -notcontains 'USBPRINT_INTERFACES=0') { throw 'Hardware-free smoke test requires no USB printers' }
-          $report = & (Join-Path $dir 'run-managed.cmd')
+          $launcher = Join-Path $dir 'run-managed.cmd'
+          # Hosted Windows runners use Windows Server, which the production
+          # client launcher must reject. Test that gate first, then exercise
+          # the remaining launcher using an isolated test-only copy.
+          $product = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ProductOptions').ProductType
+          if ($product -ne 'WinNT') {
+            & $launcher
+            if ($LASTEXITCODE -ne 2) { throw 'Expected server rejection' }
+            $script = Get-Content -Raw $launcher
+            $gate = 'if /i not "%PRODUCT%"=="WinNT" goto unsupported'
+            if (-not $script.Contains($gate)) { throw 'Missing product gate' }
+            $launcher = Join-Path $dir 'test-client-launcher.cmd'
+            $script.Replace($gate, 'rem Product gate already tested on Windows Server') | Set-Content -Encoding ascii $launcher
+          }
+          $report = & $launcher
           if ($LASTEXITCODE -ne 0) { throw 'Deploy launcher failed' }
           $json = ($report -join "`n") | ConvertFrom-Json
           if ($json.collection_mode -ne 'glpi_managed_dry_run' -or $json.status -ne 'ok' -or $json.glpi_export_allowed -ne $false -or $json.printers.Count -ne 0) { throw 'Unexpected managed report' }
           Remove-Item $exe
-          & (Join-Path $dir 'run-managed.cmd')
+          & $launcher
           if ($LASTEXITCODE -ne 2) { throw 'Expected missing EXE failure' }
       - name: Upload diagnostic binary
         if: runner.os == 'Windows'
