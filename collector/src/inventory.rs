@@ -49,6 +49,19 @@ pub fn l364_native_preview(status:&crate::providers::epson::st2::EpsonStatus)->R
         quote(&format!("USBPI-PREVIEW-EPSON-L364-{serial}")),quote(concat!("USBPrinterInventory-",env!("CARGO_PKG_VERSION"))),quote(serial),total,mono,color))
 }
 
+/// Identity-only observations are useful for centrally prioritizing new
+/// providers, but must never masquerade as measured counter records.
+pub fn identity_only(manufacturer:&str,model:&str,commands:&str)->String{
+    format!(r#"{{"manufacturer":{},"model":{},"command_set":{},"status":"identity_only","glpi_export_allowed":false}}"#,
+        quote(manufacturer),quote(model),quote(commands))
+}
+pub fn managed_report(host:&str,timestamp:u64,source:&str,detected:usize,observations:&[String],identities:&[String],errors:&[String])->String{
+    let mut json=report(host,timestamp,source,detected,observations.len(),observations,errors);
+    json.pop(); // report always returns a complete JSON object
+    write!(json,",\"identity_only\":[{}]}}",identities.join(",")).unwrap();
+    json
+}
+
 pub fn report(host:&str, timestamp:u64, source:&str, detected:usize, supported:usize, observations:&[String], errors:&[String]) -> String {
     let status=if errors.is_empty(){"ok"}else if observations.is_empty(){"error"}else{"partial"};
     format!("{{\"schema_version\":1,\"collector_version\":{},\"host\":{},\"observed_at_unix\":{},\"collection_mode\":{},\"status\":{},\"usb_interfaces\":{},\"supported_interfaces\":{},\"glpi_export_allowed\":false,\"printers\":[{}],\"errors\":[{}]}}",
@@ -61,6 +74,14 @@ mod tests {
     #[test]
     fn escaping(){
         assert_eq!(quote("a\"\\\n\u{0}я"),r#""a\"\\\u000a\u0000я""#);
+    }
+    #[test]
+    fn managed_identity_is_not_counted_as_supported(){
+        let id=identity_only("Pantum","M6500","PJL");
+        let r=managed_report("host",123,"glpi_managed_dry_run",1,&[],&[id],&[]);
+        assert!(r.contains(r#""supported_interfaces":0"#));
+        assert!(r.contains(r#""printers":[]"#));
+        assert!(r.contains(r#""identity_only":[{"manufacturer":"Pantum","model":"M6500","command_set":"PJL","status":"identity_only","glpi_export_allowed":false}]"#));
     }
     #[test]
     fn native_preview_is_wrapped_and_omits_unknown_fields(){
