@@ -57,6 +57,14 @@ impl EpsonIdentity<'_> {
     }
 }
 
+/// Restrict managed polling to the physically tested retail model and USB interface.
+pub fn is_l364_pilot(path:&str,id:&EpsonIdentity<'_>)->bool {
+    is_usbprint_path(path) && is_epson_08d1(path)
+        && id.manufacturer.eq_ignore_ascii_case("EPSON")
+        && id.model.eq_ignore_ascii_case("L364 Series")
+        && id.has("D4") && id.has("BDC")
+}
+
 pub fn parse_printer_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str> {
     if raw.len()<3 {return Err("short IEEE1284 identity");}
     let payload=&raw[2..];
@@ -190,6 +198,16 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn managed_pilot_requires_model_path_and_capability(){
+        let path=format!(r"\\?\USB#VID_04B8&PID_08D1&MI_01#instance{}",USBPRINT_SUFFIX);
+        let id=EpsonIdentity{manufacturer:"EPSON",model:"L364 Series",commands:"ESCPL2,BDC,D4,END4"};
+        assert!(is_l364_pilot(&path,&id));
+        assert!(!is_l364_pilot(&path.replace("08D1","0000"),&id));
+        assert!(!is_l364_pilot(&path,&EpsonIdentity{model:"L365 Series",..id}));
+        let no_d4=EpsonIdentity{manufacturer:"EPSON",model:"L364 Series",commands:"BDC"};
+        assert!(!is_l364_pilot(&path,&no_d4));
     }
     #[test]
     fn physical_l364_repeated_length_prefix(){
