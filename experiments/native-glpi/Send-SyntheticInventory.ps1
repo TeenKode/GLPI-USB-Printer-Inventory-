@@ -2,17 +2,19 @@
 # Never run against the production database.
 param(
     [Parameter(Mandatory=$true)][string]$InventoryUrl,
-    [Parameter(Mandatory=$true)][switch]$ConfirmTestInstance
+    [Parameter(Mandatory=$true)][switch]$ConfirmTestInstance,
+    [switch]$AllowHttp
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (!$ConfirmTestInstance) { throw 'Explicit test-instance confirmation required' }
 $uri = [Uri]$InventoryUrl
-if (!$uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or
+if (!$uri.IsAbsoluteUri -or $uri.Scheme -notin @('http','https') -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or
     ($uri.AbsolutePath -notmatch '(/Inventory|/front/inventory\.php)/?$')) {
-    throw 'Specify a full HTTPS inventory endpoint, not a UI or login URL'
+    throw 'Specify a full HTTP or HTTPS inventory endpoint, not a UI or login URL'
 }
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072
+if ($uri.Scheme -eq 'http' -and !$AllowHttp) { throw 'HTTP requires explicit -AllowHttp; use only on a trusted isolated LAN' }
+if ($uri.Scheme -eq 'https') { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 }
 # Synthetic identity and values only. No physical printer access.
 $body = '{"deviceid":"USBPI-TEST-ONLY-20261205","itemtype":"Printer","partial":true,"action":"inventory","content":{"versionclient":"USBPrinterInventory-test-0.0.19","network_device":{"type":"Printer","name":"USBPI TEST ONLY - synthetic printer","serial":"USBPI-TEST-ONLY-20261205","manufacturer":"USBPI TEST ONLY","model":"Synthetic printer"},"pagecounters":{"total":109,"black":86,"color":23}}}'
 $request = [Net.HttpWebRequest]::Create($uri)
