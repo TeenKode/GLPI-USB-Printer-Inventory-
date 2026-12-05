@@ -13,12 +13,16 @@ fn supervised(path:&std::ffi::OsStr)->Result<String,String>{
     let mut child=Command::new(std::env::current_exe().map_err(|e|e.to_string())?)
         .arg("--internal-epson-worker").arg(path).stdin(Stdio::null())
         .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e|e.to_string())?;
+    let out=child.stdout.take().ok_or("worker stdout missing")?;
+    let reader=std::thread::spawn(move || {
+        let mut report=String::new();
+        out.take(16384).read_to_string(&mut report).map(|_|report)
+    });
     let start=Instant::now();
     loop {
         match child.try_wait(){
             Ok(Some(status))=>{
-                let mut report=String::new();
-                if let Some(out)=child.stdout.take(){out.take(16384).read_to_string(&mut report).map_err(|e|e.to_string())?;}
+                let report=reader.join().map_err(|_|"worker output reader panicked")?.map_err(|e|e.to_string())?;
                 if status.success(){return Ok(report);}
                 return Err(format!("{report}worker failed: {status}"));
             }
@@ -28,7 +32,8 @@ fn supervised(path:&std::ffi::OsStr)->Result<String,String>{
                 let deadline=Instant::now()+Duration::from_secs(3);
                 loop {
                     if child.try_wait().map_err(|e|e.to_string())?.is_some() {
-                        return Err("watchdog timeout; USB worker terminated; check normal printing".into());
+                        let report=reader.join().ok().and_then(Result::ok).unwrap_or_default();
+                        return Err(format!("{report}watchdog timeout; USB worker terminated; check normal printing"));
                     }
                     if Instant::now()>=deadline {return Err("watchdog timeout; USB worker termination not confirmed".into());}
                     std::thread::sleep(Duration::from_millis(50));
