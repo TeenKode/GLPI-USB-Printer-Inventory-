@@ -85,7 +85,7 @@ jobs:
           & $launcher --preview-glpi extra
           if ($LASTEXITCODE -ne 2) { throw 'Expected rejection of additional arguments' }
           & $launcher --inject-glpi
-          if ($LASTEXITCODE -ne 1) { throw 'Outside real Deploy workdir must not submit' }
+          if ($LASTEXITCODE -ne 1) { throw 'No configured target or no printer must not submit' }
           & $launcher --inject-glpi 'http://example.invalid/front/inventory.php'
           if ($LASTEXITCODE -ne 2) { throw 'External endpoint override must be rejected' }
           Remove-Item $exe
@@ -166,4 +166,4 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' collector/Cargo.toml | head -n 1)
           tag="diagnostic-v${version}-${GITHUB_SHA:0:7}"
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Default diagnostic modes remain read-only. Explicit --inject-glpi enables experimental L364 native import via installed Injector, verifies unique registry server against current Deploy workdir; exactly one USBPRINT interface required, server-side identity/locks/entity and counter semantics remain operator responsibility. glpi-deploy-v${version}.zip contains exactly four executables and run-managed.cmd; verify GLPI-DEPLOY-SHA256.txt before attaching the ZIP with Uncompress enabled in GLPI Deploy. check-injector.cmd is a separate optional diagnostic asset. Test on an idle Epson L364."
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Default diagnostic modes remain read-only. Explicit --inject-glpi enables experimental L364 native import via installed Injector, uses the unique server configured in the Agent registry (DNS or IP); exactly one USBPRINT interface required, server-side identity/locks/entity and counter semantics remain operator responsibility. glpi-deploy-v${version}.zip contains exactly four executables and run-managed.cmd; verify GLPI-DEPLOY-SHA256.txt before attaching the ZIP with Uncompress enabled in GLPI Deploy. check-injector.cmd is a separate optional diagnostic asset. Test on an idle Epson L364."

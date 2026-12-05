@@ -30,8 +30,6 @@ pub fn configured_target(values:&[String])->Result<String,&'static str>{
             let mut url=if target.contains("://"){target.to_owned()}else{format!("http://{target}")};
             if !url.split_once("://").map_or(false,|(_,rest)|rest.contains('/')){url.push('/');}
             validate_url(&url)?;
-            // Ignore only a trailing slash for the identity of the Agent
-            // storage directory, not for the HTTP request itself.
             if !targets.contains(&url){targets.push(url);}
         }
     }
@@ -39,29 +37,11 @@ pub fn configured_target(values:&[String])->Result<String,&'static str>{
     Ok(targets.pop().unwrap())
 }
 
-/// GLPI Agent 1.21 Target::Server computes this per-target directory.
-/// Compare to the actual Deploy workdir; refuse execution elsewhere.
-pub fn target_directory(url:&str)->String{
-    url.replace('/',"_").replace(':',"..").trim_end_matches('_').to_owned()
-}
-pub fn verify_deploy_directory(url:&str,cwd:&std::path::Path)->Result<(), &'static str>{
-    let job=cwd.parent().ok_or("not running in GLPI Deploy workdir")?;
-    let deploy=job.parent().ok_or("not running in GLPI Deploy workdir")?;
-    let target=deploy.parent().ok_or("not running in GLPI Deploy workdir")?;
-    if job.file_name().and_then(|s|s.to_str())!=Some("workdir") ||
-        deploy.file_name().and_then(|s|s.to_str())!=Some("deploy") ||
-        target.file_name().and_then(|s|s.to_str())!=Some(target_directory(url).as_str()){
-        return Err("configured server does not match current GLPI Deploy target");
-    }
-    Ok(())
-}
 #[cfg(windows)]
 pub fn resolve_agent_target()->Result<String,String>{
     let values=crate::transport::usb_registry::agent_server_values()?;
     let url=configured_target(&values)?;
-    let cwd=std::env::current_dir().map_err(|e|e.to_string())?;
-    verify_deploy_directory(&url,&cwd)?;
-    println!("GLPI_TARGET_SOURCE=agent_registry_and_deploy_workdir");
+    println!("GLPI_TARGET_SOURCE=agent_registry");
     Ok(url)
 }
 
@@ -160,10 +140,17 @@ mod tests{
         assert!(configured_target(&[format!("{url},https://other.example.org/front/inventory.php")]).is_err());
         assert!(configured_target(&[url.into(),"https://other.example.org/front/inventory.php".into()]).is_err());
         assert!(configured_target(&["http://user:secret@glpi.example.org/".into()]).is_err());
-        let p=std::path::PathBuf::from(target_directory(url)).join("deploy").join("workdir").join("job123");
-        assert!(verify_deploy_directory(url,&p).is_ok());
-        assert!(verify_deploy_directory("http://other.example.org/",&p).is_err());
-        assert!(verify_deploy_directory(url,std::path::Path::new("arbitrary")).is_err());
+        // The registry URL is used as-is, independent of current workdir.
+        for endpoint in [
+            "http://192.0.2.25/marketplace/glpiinventory/",
+            "https://glpi.example.org:8443/front/inventory.php",
+            "http://192.0.2.25:8080/glpi/",
+            "http://glpi.example.org/",
+        ] {
+            assert_eq!(configured_target(&[endpoint.into()]).unwrap(),endpoint);
+        }
+        assert_eq!(configured_target(&["192.0.2.25".into()]).unwrap(),"http://192.0.2.25/");
+        assert_eq!(configured_target(&["192.0.2.25:8080/glpi/".into()]).unwrap(),"http://192.0.2.25:8080/glpi/");
     }
     #[test]
     fn dynamic_payload(){
