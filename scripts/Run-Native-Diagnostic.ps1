@@ -1,6 +1,6 @@
 # Launcher v2: .NET 4.5+ required for asynchronous pipe reads.
 # Diagnostic only; no installation, task creation or GLPI transmission.
-param([string]$ReleaseTag = 'diagnostic-v0.0.15-86392c5')
+param([string]$ReleaseTag = 'diagnostic-v0.0.15-86392c5', [switch]$CollectJson)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $report = New-Object 'System.Collections.Generic.List[string]'
@@ -52,7 +52,9 @@ try {
     if ($actual -ne $expected) { throw 'SHA256 mismatch; executable not started' }
     $report.Add('SHA256=OK')
     # Limit child execution independently of the collector's internal watchdog.
-    foreach ($arg in @('--version','--list-usb','--probe-auto')) {
+    $commands = @('--version','--list-usb','--probe-auto')
+    if ($CollectJson) { $commands = @('--version','--list-usb','--collect') }
+    foreach ($arg in $commands) {
         $report.Add('=== ' + $arg + ' ===')
         # Own the process handle directly; Start-Process may return a null ExitCode.
         $si = New-Object System.Diagnostics.ProcessStartInfo
