@@ -40,3 +40,7 @@ Schema validation is not a GLPI runtime test. The standalone printer importer un
 ## Operator acceptance — 2026-12-05
 
 Operator confirmed five checks on synthetic imports after manual correction and field locking: USB remained enabled, Ethernet remained disabled, counter 107, no duplicate printer, and data visible in page counters. This confirms the native file-import path for the test case. Computer associations, agent ownership, production identity matching and automatic HTTPS submission are not yet independently verified. Native GLPI is the preferred route; custom plugin is fallback only. Real counter mapping remains blocked pending validation.
+
+## Native HTTP transport acceptance — 2026-12-05
+
+The operator ran the synthetic submission via the Marketplace GLPI Inventory endpoint over HTTP. HTTP 200, response `{"expiration":"4","status":"ok"}`. The GLPI history shows the current page counter updated from 107 to 109 by `inventory` at 18:25 and no subsequent USB/Ethernet changes after the manual corrections at 18:17. This confirms the native HTTP path on the tested installation. The earlier manual import checks confirmed no duplicate and visible history. Still verify agent ownership, computer association and daily history after HTTP submission; do not infer those from HTTP 200 or field history. Production export remains disabled until model-specific counter semantics and safe identity matching are validated. Keep native GLPI Inventory as the primary architecture; no custom server plugin or core patch needed for the demonstrated path.
