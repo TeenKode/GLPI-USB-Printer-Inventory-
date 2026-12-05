@@ -66,7 +66,9 @@ jobs:
           mkdir dist
           for toolchain in stable 1.77.2; do
             for target in i686 x86_64; do
-              cp "artifacts/diagnostic-$toolchain-$target-pc-windows-msvc/usb-printer-collector.exe" "dist/collector-$toolchain-$target.exe"
+              if [[ "$toolchain" == stable ]]; then os=windows10-11; else os=windows7; fi
+              if [[ "$target" == i686 ]]; then arch=x86; else arch=x64; fi
+              cp "artifacts/diagnostic-$toolchain-$target-pc-windows-msvc/usb-printer-collector.exe" "dist/collector-$os-$arch.exe"
             done
           done
           (cd dist && sha256sum *.exe > SHA256SUMS.txt)
@@ -78,4 +80,4 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' collector/Cargo.toml | head -n 1)
           tag="diagnostic-v${version}-${GITHUB_SHA:0:7}"
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version" --notes "Experimental native USB probe. No installation or GLPI export. Windows 7 runtime and physical USB testing pending. Test on an idle Epson L364 only."
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Native USB diagnostic only; no installation or GLPI export. Test on an idle Epson L364."
