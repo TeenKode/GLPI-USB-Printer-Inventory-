@@ -4,13 +4,65 @@ use crate::{inventory::quote, providers::epson::st2::{EpsonStatus,candidate_impr
 pub fn validate_url(url:&str)->Result<(), &'static str>{
     let rest=url.strip_prefix("https://").or_else(||url.strip_prefix("http://")).ok_or("HTTP(S) URL required")?;
     let (host,path)=rest.split_once('/').ok_or("explicit inventory endpoint required")?;
-    if host.is_empty() || path.is_empty() || url.len()>512 ||
+    if host.is_empty() || url.len()>512 ||
         !host.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b':')) ||
         !path.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'/'|b'.'|b'_'|b'-')) ||
         path.split('/').any(|p|p==".."||p==".") {
         return Err("unsupported URL; no credentials, query or shell characters");
     }
     Ok(())
+}
+
+/// Resolve a single configured target, never guess among multiple servers.
+/// The same registry value can appear in both WOW64 views.
+pub fn configured_target(values:&[String])->Result<String,&'static str>{
+    let mut targets=Vec::new();
+    for value in values {
+        let value=value.trim();
+        if value.is_empty(){continue;}
+        let value=if value.starts_with('"')&&value.ends_with('"')&&value.len()>1 ||
+            value.starts_with('\'')&&value.ends_with('\'')&&value.len()>1 {
+            &value[1..value.len()-1]
+        }else{value};
+        for target in value.split(','){
+            let target=target.trim();
+            if target.is_empty(){return Err("empty agent server entry");}
+            let mut url=if target.contains("://"){target.to_owned()}else{format!("http://{target}")};
+            if !url.split_once("://").map_or(false,|(_,rest)|rest.contains('/')){url.push('/');}
+            validate_url(&url)?;
+            // Ignore only a trailing slash for the identity of the Agent
+            // storage directory, not for the HTTP request itself.
+            if !targets.contains(&url){targets.push(url);}
+        }
+    }
+    if targets.len()!=1{return Err("exactly one configured GLPI Agent server required");}
+    Ok(targets.pop().unwrap())
+}
+
+/// GLPI Agent 1.21 Target::Server computes this per-target directory.
+/// Compare to the actual Deploy workdir; refuse execution elsewhere.
+pub fn target_directory(url:&str)->String{
+    url.replace('/',"_").replace(':',"..").trim_end_matches('_').to_owned()
+}
+pub fn verify_deploy_directory(url:&str,cwd:&std::path::Path)->Result<(), &'static str>{
+    let job=cwd.parent().ok_or("not running in GLPI Deploy workdir")?;
+    let deploy=job.parent().ok_or("not running in GLPI Deploy workdir")?;
+    let target=deploy.parent().ok_or("not running in GLPI Deploy workdir")?;
+    if job.file_name().and_then(|s|s.to_str())!=Some("workdir") ||
+        deploy.file_name().and_then(|s|s.to_str())!=Some("deploy") ||
+        target.file_name().and_then(|s|s.to_str())!=Some(target_directory(url).as_str()){
+        return Err("configured server does not match current GLPI Deploy target");
+    }
+    Ok(())
+}
+#[cfg(windows)]
+pub fn resolve_agent_target()->Result<String,String>{
+    let values=crate::transport::usb_registry::agent_server_values()?;
+    let url=configured_target(&values)?;
+    let cwd=std::env::current_dir().map_err(|e|e.to_string())?;
+    verify_deploy_directory(&url,&cwd)?;
+    println!("GLPI_TARGET_SOURCE=agent_registry_and_deploy_workdir");
+    Ok(url)
 }
 
 pub fn payload(status:&EpsonStatus,a:&Association)->Result<String,&'static str>{
@@ -94,9 +146,24 @@ mod tests{
     fn explicit_endpoint(){
         assert!(validate_url("https://glpi.example.org/marketplace/glpiinventory/").is_ok());
         assert!(validate_url("http://192.0.2.1:8080/front/inventory.php").is_ok());
-        for url in ["file:///a","https://u:p@host/a","http://host/a?secret=x","http://host/a&b","http://host/a/../b","http://host/","https://host/a%22"]{
+        for url in ["file:///a","https://u:p@host/a","http://host/a?secret=x","http://host/a&b","http://host/a/../b","https://host/a%22"]{
             assert!(validate_url(url).is_err(),"{url}");
         }
+    }
+    #[test]
+    fn agent_target_resolution(){
+        let url="http://glpi.example.org/marketplace/glpiinventory/";
+        assert_eq!(configured_target(&[url.into(),url.into()]).unwrap(),url);
+        assert_eq!(configured_target(&["'glpi.example.org/front/inventory.php'".into()]).unwrap(),"http://glpi.example.org/front/inventory.php");
+        assert_eq!(configured_target(&["glpi.example.org".into()]).unwrap(),"http://glpi.example.org/");
+        assert!(configured_target(&[]).is_err());
+        assert!(configured_target(&[format!("{url},https://other.example.org/front/inventory.php")]).is_err());
+        assert!(configured_target(&[url.into(),"https://other.example.org/front/inventory.php".into()]).is_err());
+        assert!(configured_target(&["http://user:secret@glpi.example.org/".into()]).is_err());
+        let p=std::path::PathBuf::from(target_directory(url)).join("deploy").join("workdir").join("job123");
+        assert!(verify_deploy_directory(url,&p).is_ok());
+        assert!(verify_deploy_directory("http://other.example.org/",&p).is_err());
+        assert!(verify_deploy_directory(url,std::path::Path::new("arbitrary")).is_err());
     }
     #[test]
     fn dynamic_payload(){

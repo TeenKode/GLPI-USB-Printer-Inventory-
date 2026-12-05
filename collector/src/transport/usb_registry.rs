@@ -17,8 +17,11 @@ fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(std::iter::once(0)).collect()}
 fn check(code:i32)->io::Result<()>{if code==0{Ok(())}else{Err(io::Error::from_raw_os_error(code))}}
 impl Key{
     fn open(parent:Hkey,path:&str)->io::Result<Self>{
+        Self::open_view(parent,path,0)
+    }
+    fn open_view(parent:Hkey,path:&str,view:u32)->io::Result<Self>{
         let mut out=null_mut();
-        check(unsafe{RegOpenKeyExW(parent,wide(path).as_ptr(),0,READ,&mut out)})?;
+        check(unsafe{RegOpenKeyExW(parent,wide(path).as_ptr(),0,READ|view,&mut out)})?;
         Ok(Self(out))
     }
     fn child(&self,path:&str)->io::Result<Self>{Self::open(self.0,path)}
@@ -85,4 +88,31 @@ fn associate_inner(path:&str)->io::Result<Association>{
         }
     }
     usb_identity::select(&container,&parents,&ports,prefix.as_deref()).map_err(invalid)
+}
+
+
+/// Stock Windows GLPI Agent uses HKLM SOFTWARE\GLPI-Agent. Read both
+/// WOW64 views without invoking reg.exe or interpreting localized output.
+/// Refuse custom authentication, proxy and TLS settings in this pilot
+/// instead of silently ignoring them or exposing secret values in logs.
+pub fn agent_server_values()->Result<Vec<String>,String>{
+    let mut values=Vec::new();
+    for view in [0x0200,0x0100] {
+        let key=match Key::open_view(HKLM,r"SOFTWARE\GLPI-Agent",view){
+            Ok(key)=>key,
+            Err(e) if e.raw_os_error()==Some(2)=>continue,
+            Err(e)=>return Err(format!("cannot read GLPI Agent registry view: {e}")),
+        };
+        let Some(server)=key.string("server").map_err(|_|"invalid GLPI Agent server registry value")? else{continue};
+        if server.trim().is_empty(){continue;}
+        for name in ["user","password","proxy","oauth-client-id","oauth-client-secret","ca-cert-dir","ca-cert-file","ssl-cert-file","ssl-key-file","ssl-fingerprint","ssl-keystore"] {
+            // Any nonempty custom setting requires a separately validated
+            // inheritance implementation. Never include its value in errors.
+            if key.string(name).map_err(|_|"unsupported GLPI Agent connection setting")?.map_or(false,|s|!s.trim().is_empty()){
+                return Err(format!("custom GLPI Agent connection setting unsupported: {name}"));
+            }
+        }
+        values.push(server);
+    }
+    Ok(values)
 }
