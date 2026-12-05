@@ -79,6 +79,7 @@ jobs:
           Remove-Item $exe
           & $launcher
           if ($LASTEXITCODE -ne 2) { throw 'Expected missing EXE failure' }
+          exit 0
       - name: Upload diagnostic binary
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
