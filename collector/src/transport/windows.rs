@@ -269,6 +269,7 @@ pub fn managed_collect(path:&OsStr)->Result<Option<crate::providers::epson::st2:
     let id=super::usbprint::parse_printer_identity(&raw).map_err(str::to_owned)?;
     println!("MANUFACTURER={}\nMODEL={}\nCOMMAND_SET={}",id.manufacturer,id.model,id.commands);
     if !super::usbprint::is_l364_pilot(&path.to_string_lossy(),&id) {
+        println!("IDENTITY_JSON={}",crate::inventory::identity_only(id.manufacturer,id.model,id.commands));
         println!("PROVIDER_STATUS=IDENTITY_ONLY");
         return Ok(None);
     }
