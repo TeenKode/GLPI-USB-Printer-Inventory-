@@ -265,7 +265,7 @@ fn main(){
             match usb_printer_collector::transport::windows::managed_collect(&path){
                 Ok(Some(status))=>{
                     if a=="--internal-managed-preview-worker" {
-                        match inventory::l364_native_preview(&status){
+                        match usb_printer_collector::transport::usb_registry::associate(&path.to_string_lossy()).and_then(|a|inventory::l364_preview_with_identity(&status,Some(&a)).map_err(str::to_owned)){
                             Ok(record)=>{println!("OBSERVATION_JSON={record}");Ok(())},
                             Err(e)=>{println!("ERROR={e}");Err(e.to_owned())}
                         }

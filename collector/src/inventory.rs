@@ -38,15 +38,22 @@ pub fn epson_observation(status:&crate::providers::epson::st2::EpsonStatus)->Str
 /// verify the exact L364 hardware identity and successful D4 cleanup.
 /// No transport, file upload, or approval is provided here.
 pub fn l364_native_preview(status:&crate::providers::epson::st2::EpsonStatus)->Result<String,&'static str>{
+    l364_preview_with_identity(status,None)
+}
+
+/// Keep Windows inventory identity distinct from the hardware serial.
+pub fn l364_preview_with_identity(status:&crate::providers::epson::st2::EpsonStatus,association:Option<&crate::transport::usb_identity::Association>)->Result<String,&'static str>{
     let serial=status.serial.as_deref().ok_or("missing serial")?;
     if !(4..=64).contains(&serial.len()) || !serial.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){
         return Err("invalid serial for preview");
     }
     let (total,color,mono)=crate::providers::epson::st2::candidate_impressions(status).ok_or("missing or overflowing candidate counters")?;
+    let inventory_serial=association.map_or(serial,|a|a.inventory_serial.as_str());
+    let identity=association.map(|a|format!(r#","usb_identity":{{"hardware_serial":{},"inventory_serial":{},"container_id":{},"port":{}}}"#,quote(serial),quote(&a.inventory_serial),quote(&a.container_id),quote(&a.port))).unwrap_or_default();
     // Wrap the proposed inventory so stdout cannot accidentally be passed
     // directly to the injector as a valid Printer inventory.
-    Ok(format!(r#"{{"preview_only":true,"glpi_export_allowed":false,"absolute_total_verified":false,"copy_semantics_verified":false,"proposed_inventory":{{"deviceid":{},"itemtype":"Printer","partial":true,"action":"inventory","content":{{"versionclient":{},"network_device":{{"type":"Printer","name":"EPSON L364 Series","serial":{},"manufacturer":"EPSON","model":"L364 Series"}},"pagecounters":{{"total":{},"black":{},"color":{}}}}}}}}}"#,
-        quote(&format!("USBPI-PREVIEW-EPSON-L364-{serial}")),quote(concat!("USBPrinterInventory-",env!("CARGO_PKG_VERSION"))),quote(serial),total,mono,color))
+    Ok(format!(r#"{{"preview_only":true,"glpi_export_allowed":false,"absolute_total_verified":false,"copy_semantics_verified":false{},"proposed_inventory":{{"deviceid":{},"itemtype":"Printer","partial":true,"action":"inventory","content":{{"versionclient":{},"network_device":{{"type":"Printer","name":"EPSON L364 Series","serial":{},"manufacturer":"EPSON","model":"L364 Series"}},"pagecounters":{{"total":{},"black":{},"color":{}}}}}}}}}"#,
+        identity,quote(&format!("USBPI-PREVIEW-EPSON-L364-{inventory_serial}")),quote(concat!("USBPrinterInventory-",env!("CARGO_PKG_VERSION"))),quote(inventory_serial),total,mono,color))
 }
 
 /// Identity-only observations are useful for centrally prioritizing new
@@ -92,6 +99,10 @@ mod tests {
         assert!(p.contains(r#""pagecounters":{"total":107,"black":85,"color":22}"#));
         assert!(!p.contains("scanned"));
         assert!(!p.contains("copytotal"));
+        let a=crate::transport::usb_identity::Association{inventory_serial:"41424344".into(),container_id:"{12345678-1234-1234-1234-123456789abc}".into(),port:"USB001".into()};
+        let matched=l364_preview_with_identity(&status,Some(&a)).unwrap();
+        assert!(matched.contains(r#""hardware_serial":"TEST1234""#));
+        assert!(matched.contains(r#""serial":"41424344""#));
         status.serial=None;
         assert!(l364_native_preview(&status).is_err());
         status.serial=Some("TEST1234".into());
