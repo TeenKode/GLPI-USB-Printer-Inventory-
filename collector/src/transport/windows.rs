@@ -1,4 +1,4 @@
-//! Windows USBPRINT transport. Synchronous device I/O is isolated in a
+//! Windows USBPRINT transport. Device I/O is isolated in a
 //! supervised child process; never run the hardware worker as a service.
 use std::{ffi::OsStr,fs::File,io::{self,Read,Write}};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
@@ -64,14 +64,60 @@ pub fn list_usbprint()->io::Result<Vec<OsString>> {
     }
     Err(io::Error::new(io::ErrorKind::Other,"USB interface list changed repeatedly"))
 }
+#[repr(C)]
+struct Overlapped {
+    internal:usize, internal_high:usize,
+    offset:u32, offset_high:u32, event:*mut c_void,
+}
+struct Event(*mut c_void);
+impl Drop for Event {
+    fn drop(&mut self){unsafe{CloseHandle(self.0);}}
+}
 #[link(name="kernel32")]
 extern "system" {
+    fn CreateEventW(attributes:*mut c_void,manual:i32,initial:i32,name:*const u16)->*mut c_void;
+    fn CloseHandle(handle:*mut c_void)->i32;
+    fn WaitForSingleObject(handle:*mut c_void,ms:u32)->u32;
+    fn CancelIoEx(handle:*mut c_void,overlapped:*mut Overlapped)->i32;
+    fn GetOverlappedResult(handle:*mut c_void,overlapped:*mut Overlapped,done:*mut u32,wait:i32)->i32;
     fn CreateFileW(name:*const u16,access:u32,share:u32,security:*mut c_void,creation:u32,flags:u32,template:*mut c_void)->*mut c_void;
     fn DeviceIoControl(handle:*mut c_void,code:u32,input:*mut c_void,input_len:u32,output:*mut u8,output_len:u32,done:*mut u32,overlapped:*mut c_void)->i32;
     fn ReadFile(handle:*mut c_void,buffer:*mut u8,len:u32,done:*mut u32,overlapped:*mut c_void)->i32;
     fn WriteFile(handle:*mut c_void,buffer:*const u8,len:u32,done:*mut u32,overlapped:*mut c_void)->i32;
 }
-pub struct UsbPrint { handle:File, trace_left:u8 }
+pub struct UsbPrint { handle:File, trace_left:u8, overlapped:bool }
+
+// Protocol-independent I/O completion. The caller's buffer and OVERLAPPED
+// remain alive until the kernel confirms completion, including cancellation.
+// If the driver cannot cancel, the existing worker watchdog is the last resort.
+fn async_io(handle:*mut c_void, timeout:u32, read:bool,
+    start:impl FnOnce(*mut c_void,*mut u32,*mut c_void)->i32)->io::Result<u32> {
+    let event=Event(unsafe{CreateEventW(null_mut(),1,0,std::ptr::null())});
+    if event.0.is_null(){return Err(io::Error::last_os_error());}
+    let mut ov=Overlapped{internal:0,internal_high:0,offset:0,offset_high:0,event:event.0};
+    let mut done=0u32;
+    // Non-null byte count also accommodates Windows 7 ReadFile.
+    let ok=start(handle,&mut done,(&mut ov as *mut Overlapped).cast());
+    if ok!=0 {return Ok(done);}
+    let err=io::Error::last_os_error();
+    if err.raw_os_error()!=Some(997){return Err(err);}
+    let wait=unsafe{WaitForSingleObject(event.0,timeout)};
+    let wait_error=if wait!=0 && wait!=258 {Some(io::Error::last_os_error())}else{None};
+    if wait!=0 {
+        // Cancel only this operation. ERROR_NOT_FOUND can mean completion raced
+        // the cancellation; always obtain the final result before returning.
+        unsafe{CancelIoEx(handle,&mut ov);}
+    }
+    let ok=unsafe{GetOverlappedResult(handle,&mut ov,&mut done,1)};
+    if let Some(err)=wait_error{return Err(err);}
+    if ok!=0 {return Ok(done);}
+    let err=io::Error::last_os_error();
+    if wait==258 && err.raw_os_error()==Some(995){
+        if read {return Ok(0);}
+        return Err(io::Error::new(io::ErrorKind::TimedOut,"USB write canceled after timeout"));
+    }
+    Err(err)
+}
 impl UsbPrint {
     fn trace(&mut self, direction:&str, bytes:&[u8], requested:usize){
         if self.trace_left==0 {return;}
@@ -84,8 +130,12 @@ impl Read for UsbPrint {
     fn read(&mut self,buf:&mut[u8])->io::Result<usize>{
         let n=u32::try_from(buf.len()).map_err(|_|io::Error::new(io::ErrorKind::InvalidInput,"read too large"))?;
         let mut done=0;
-        let ok=unsafe{ReadFile(self.handle.as_raw_handle(),buf.as_mut_ptr(),n,&mut done,null_mut())};
-        if ok==0 {return Err(io::Error::last_os_error());}
+        if self.overlapped {
+            done=async_io(self.handle.as_raw_handle(),500,true,|h,d,o|unsafe{ReadFile(h,buf.as_mut_ptr(),n,d,o)})?;
+        } else {
+            let ok=unsafe{ReadFile(self.handle.as_raw_handle(),buf.as_mut_ptr(),n,&mut done,null_mut())};
+            if ok==0 {return Err(io::Error::last_os_error());}
+        }
         if done>n {return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid ReadFile count"));}
         self.trace("RX",&buf[..done as usize],buf.len());
         Ok(done as usize)
@@ -95,15 +145,19 @@ impl Write for UsbPrint {
     fn write(&mut self,buf:&[u8])->io::Result<usize>{
         let n=u32::try_from(buf.len()).map_err(|_|io::Error::new(io::ErrorKind::InvalidInput,"write too large"))?;
         let mut done=0;
-        let ok=unsafe{WriteFile(self.handle.as_raw_handle(),buf.as_ptr(),n,&mut done,null_mut())};
-        if ok==0 {return Err(io::Error::last_os_error());}
+        if self.overlapped {
+            done=async_io(self.handle.as_raw_handle(),1500,false,|h,d,o|unsafe{WriteFile(h,buf.as_ptr(),n,d,o)})?;
+        } else {
+            let ok=unsafe{WriteFile(self.handle.as_raw_handle(),buf.as_ptr(),n,&mut done,null_mut())};
+            if ok==0 {return Err(io::Error::last_os_error());}
+        }
         if done>n {return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid WriteFile count"));}
         self.trace("TX",&buf[..done as usize],buf.len());
         Ok(done as usize)
     }
     fn flush(&mut self)->io::Result<()> {Ok(())}
 }
-fn open_epson_handle(path:&OsStr)->io::Result<UsbPrint>{
+fn open_epson_handle(path:&OsStr,overlapped:bool)->io::Result<UsbPrint>{
     let requested=path.to_string_lossy();
     if !is_epson_usbprint(&requested) || path.encode_wide().any(|c|c==0) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput,"unsupported USBPRINT device path"));
@@ -114,11 +168,12 @@ fn open_epson_handle(path:&OsStr)->io::Result<UsbPrint>{
     println!("QUEUE_IDLE=OK");
     let wide:Vec<u16>=actual.encode_wide().chain(std::iter::once(0)).collect();
     // Exactly the same open flags as the successful C# hardware prototype.
-    let h=unsafe{CreateFileW(wide.as_ptr(),0xc0000000,0,null_mut(),3,0,null_mut())};
+    let flags=if overlapped{0x40000000}else{0};
+    let h=unsafe{CreateFileW(wide.as_ptr(),0xc0000000,0,null_mut(),3,flags,null_mut())};
     if h as isize == -1 {return Err(io::Error::last_os_error());}
     let handle=unsafe{File::from_raw_handle(h)};
-    println!("OPEN=OK API=CreateFileW/ReadFile/WriteFile");
-    Ok(UsbPrint{handle,trace_left:32})
+    println!("OPEN=OK API=CreateFileW/ReadFile/WriteFile MODE={}",if overlapped{"OVERLAPPED"}else{"SYNC"});
+    Ok(UsbPrint{handle,trace_left:96,overlapped})
 }
 fn read_identity(io:&UsbPrint)->io::Result<Vec<u8>> {
     // Microsoft documents a 4094 byte limit for certain USBPRINT devices.
@@ -131,14 +186,14 @@ fn read_identity(io:&UsbPrint)->io::Result<Vec<u8>> {
     Ok(buffer)
 }
 pub fn identify_epson(path:&OsStr)->io::Result<()> {
-    let io=open_epson_handle(path)?;
+    let io=open_epson_handle(path,false)?;
     let raw=read_identity(&io)?;
     let id=parse_epson_identity(&raw).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
     println!("MODEL={}\nCOMMAND_SET={}\nPROTOCOL={}",id.model,id.commands,id.protocol());
     Ok(())
 }
 pub fn open_epson(path:&OsStr)->io::Result<UsbPrint>{
-    let io=open_epson_handle(path)?;
+    let io=open_epson_handle(path,false)?;
     if !is_epson_08d1(&path.to_string_lossy()) {
         let raw=read_identity(&io)?;
         let id=epson_d4_identity(&raw).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
@@ -147,9 +202,24 @@ pub fn open_epson(path:&OsStr)->io::Result<UsbPrint>{
     Ok(io)
 }
 
+pub fn open_epson_overlapped(path:&OsStr)->io::Result<UsbPrint>{
+    // Explicit experimental mode, only for the hardware family already probed
+    // physically. No automatic switch or driver change.
+    if !is_epson_08d1(&path.to_string_lossy()){
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,"overlapped probe requires validated 08D1 interface"));
+    }
+    open_epson_handle(path,true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overlapped_abi_layout(){
+        let size=std::mem::size_of::<usize>();
+        assert_eq!(std::mem::size_of::<Overlapped>(),3*size+8);
+        assert_eq!(std::mem::align_of::<Overlapped>(),size);
+    }
     #[test]
     fn usbprint_guid_matches_documented_interface() {
         let g=USBPRINT;
