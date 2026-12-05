@@ -184,6 +184,44 @@ fn collect_json()->Result<(),String>{
     println!("{}",inventory::report(&hostname(),timestamp(),"live",detected,supported,&observations,&errors));
     if errors.is_empty(){Ok(())}else{Err("collection failed; see JSON errors".into())}
 }
+#[cfg(windows)]
+fn managed_collect_json()->Result<(),String>{
+    use usb_printer_collector::transport::{windows,usbprint::is_usbprint_path};
+    let mut observations=Vec::new();
+    let mut errors=Vec::new();
+    let mut detected=0;
+    match windows::list_usbprint(){
+        Err(e)=>errors.push(format!("USB enumeration: {e}")),
+        Ok(paths)=>{
+            detected=paths.len();
+            if detected>16 {errors.push("too many USBPRINT interfaces".into());}
+            else {
+                for (i,path) in paths.iter().enumerate(){
+                    if !is_usbprint_path(&path.to_string_lossy()){
+                        errors.push(format!("device {}: unsupported USBPRINT path",i+1));break;
+                    }
+                    match supervised_mode(path,"--internal-managed-worker"){
+                        Ok(output)=>{
+                            let mut records=output.lines().filter_map(|line|line.strip_prefix("OBSERVATION_JSON="));
+                            let skipped=output.lines().filter(|line|*line=="MANAGED_SKIP=IDENTITY_ONLY").count();
+                            match (records.next(),records.next(),skipped){
+                                (Some(record),None,0) if record.starts_with('{')&&record.ends_with('}')=>observations.push(record.to_owned()),
+                                (None,None,1)=>{},
+                                _=>{errors.push(format!("device {}: invalid worker result",i+1));break;}
+                            }
+                        }
+                        Err(e)=>{
+                            let detail=e.lines().filter_map(|line|line.strip_prefix("ERROR=")).last().unwrap_or_else(||if e.contains("watchdog timeout"){"watchdog timeout; check normal printing"}else{"worker failed"});
+                            errors.push(format!("device {}: {}",i+1,detail.chars().take(512).collect::<String>()));break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{}",inventory::report(&hostname(),timestamp(),"glpi_managed_dry_run",detected,observations.len(),&observations,&errors));
+    if errors.is_empty(){Ok(())}else{Err("managed collection failed; see JSON errors".into())}
+}
 fn main(){
     let mut args=std::env::args_os().skip(1);
     let result=match (args.next(),args.next(),args.next()){
@@ -210,6 +248,16 @@ fn main(){
         }
         #[cfg(windows)]
         (Some(a),None,None) if a=="--collect"=>collect_json(),
+        #[cfg(windows)]
+        (Some(a),None,None) if a=="--managed-collect"=>managed_collect_json(),
+        #[cfg(windows)]
+        (Some(a),Some(path),None) if a=="--internal-managed-worker"=>{
+            match usb_printer_collector::transport::windows::managed_collect(&path){
+                Ok(Some(status))=>{println!("OBSERVATION_JSON={}",inventory::epson_observation(&status));Ok(())},
+                Ok(None)=>{println!("MANAGED_SKIP=IDENTITY_ONLY");Ok(())},
+                Err(e)=>{println!("ERROR={e}");Err(e)}
+            }
+        },
         #[cfg(windows)]
         (Some(a),Some(path),None) if a=="--identify-printer"=>supervised_mode(&path,"--internal-printer-id-worker").map(|r|print!("{r}")),
         #[cfg(windows)]
@@ -250,7 +298,7 @@ fn main(){
             } else if a=="--internal-epson-overlapped-worker" {windows::open_epson_overlapped(&path).map_err(|e|e.to_string()).and_then(session::collect)} else {windows::open_epson(&path).map_err(|e|e.to_string()).and_then(session::collect)};
             match r {Ok(s)=>{println!("D4_EXIT=OK");if a=="--internal-epson-json-worker"{println!("OBSERVATION_JSON={}",inventory::epson_observation(&s));}else{print_status(s);}Ok(())},Err(e)=>{println!("ERROR={e}");Err(e)}}
         }
-        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-ledm FILE | --parse-st2 FILE | --parse-st2-json FILE | --collect | --list-usb | --list-epson-interfaces | --identify-all-printers | --identify-printer USBPRINT_PATH | --probe-pjl USBPRINT_PATH | --probe-pjl-single | --probe-vendor USBPRINT_PATH | --probe-vendor-single | --list-hp-ews | --probe-hp-ews USB_PATH | --probe-hp-ews-single | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
+        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-ledm FILE | --parse-st2 FILE | --parse-st2-json FILE | --collect | --managed-collect | --list-usb | --list-epson-interfaces | --identify-all-printers | --identify-printer USBPRINT_PATH | --probe-pjl USBPRINT_PATH | --probe-pjl-single | --probe-vendor USBPRINT_PATH | --probe-vendor-single | --list-hp-ews | --probe-hp-ews USB_PATH | --probe-hp-ews-single | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
     };
     if let Err(e)=result{eprintln!("{e}");std::process::exit(1);}
 }
