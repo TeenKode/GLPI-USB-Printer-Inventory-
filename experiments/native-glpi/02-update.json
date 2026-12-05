@@ -1,0 +1,21 @@
+{
+  "deviceid": "USBPI-TEST-ONLY-20261205",
+  "itemtype": "Printer",
+  "partial": true,
+  "action": "inventory",
+  "content": {
+    "versionclient": "USBPrinterInventory-test-0.0.19",
+    "network_device": {
+      "type": "Printer",
+      "name": "USBPI TEST ONLY - synthetic printer",
+      "serial": "USBPI-TEST-ONLY-20261205",
+      "manufacturer": "USBPI TEST ONLY",
+      "model": "Synthetic printer"
+    },
+    "pagecounters": {
+      "total": 107,
+      "black": 85,
+      "color": 22
+    }
+  }
+}
