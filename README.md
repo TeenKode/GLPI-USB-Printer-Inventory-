@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.13 native USB diagnostic
+## Current status — 0.0.14 automatic USB discovery
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -48,3 +48,7 @@ Build from collector/: `cargo test --locked`, `cargo build --release --locked`.
 ### Native USB diagnostic (0.0.13)
 
 Rust CI for v0.0.12 passed all five jobs (run 47494358110). v0.0.13 ports the read-only Epson D4 ST2 exchange, fragmented-read framing, cleanup and regression trace. Windows uses the existing USBPRINT interface with exclusive read/write access; local print queues must be empty. Use `usb-printer-collector.exe --probe-epson '<USBPRINT path from v0.0.3>'` on an idle L364 only. No auto-discovery yet. The public command supervises a child process with a 25-second watchdog; the internal worker is not a supported CLI. If interrupted, verify normal printing. No EEPROM or print configuration writes. Raw ST2 slots are reported; semantic verification and GLPI export remain disabled. CI uploads diagnostic binaries, not production deployment packages. Actual native hardware test and Windows 7 runtime validation are pending. Next: automatic discovery, confirmed counter semantics, GLPI ingestion and Deploy integration.
+
+### Automatic USB discovery (0.0.14)
+
+v0.0.13 CI passed all matrix jobs (run 47494762681). Native physical USB testing remains pending. v0.0.14 enumerates present USBPRINT interfaces through cfgmgr32, with bounded allocation, buffer retry and MULTI_SZ regression tests. `--list-usb` only lists devices; `--probe-auto` probes matching Epson VID 04B8/PID 08D1/MI_01 interfaces sequentially, accumulating output and stopping on the first failed exchange. VID/PID identifies a hardware family rather than a unique retail model; only L364 has been tested through the earlier PowerShell prototype. Manual paths must also match a present interface. No unsupported vendor is contacted. CLI remains diagnostic only: no GLPI export, installation or scheduling. The Windows CI runs discovery smoke tests and publishes diagnostic binaries. No additional runtime is required by design; actual Windows 7 execution remains unverified. Check normal printing after an interrupted diagnostic. CI cancels obsolete builds on the same ref.
