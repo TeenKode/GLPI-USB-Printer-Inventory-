@@ -271,6 +271,31 @@ pub fn probe_pjl(path:&OsStr)->Result<(),String>{
     Ok(())
 }
 
+pub fn probe_vendor(path:&OsStr)->Result<(),String>{
+    use crate::providers::vendor_pjl;
+    let mut io=open_printer_handle(path,true).map_err(|e|e.to_string())?;
+    let raw=read_identity(&io).map_err(|e|e.to_string())?;
+    let id=super::usbprint::parse_printer_identity(&raw).map_err(str::to_owned)?;
+    let queries=vendor_pjl::queries(id.manufacturer);
+    if queries.is_empty()||!id.has("PJL"){return Err("no applicable advertised vendor PJL capability; nothing sent".into());}
+    println!("MANUFACTURER={}\nMODEL={}\nCOMMAND_SET={}",id.manufacturer,id.model,id.commands);
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+    for (i,&query) in queries.iter().enumerate(){
+        require_idle().map_err(|e|e.to_string())?;
+        let token=format!("USBPI-{}-{nonce}-{i}",std::process::id());
+        println!("QUERY={}",query.name());
+        let reply=vendor_pjl::exchange(&mut io,query,&token)?;
+        let hex=reply.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("");
+        println!("VENDOR_REPLY_HEX={hex}");
+        match vendor_pjl::named_counters(&reply){
+            Ok(values)=>for (key,value) in values{println!("CANDIDATE_{key}={value}");},
+            Err(e)=>println!("COUNTER_PARSE_UNAVAILABLE={e}"),
+        }
+    }
+    println!("SEMANTICS_VERIFIED=false\nGLPI_EXPORT=DISABLED");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
