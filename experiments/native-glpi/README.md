@@ -36,3 +36,7 @@ Expected baseline: 100/80/20. Expected same-day update: 107/85/22. These are inv
 - Schema pinned in CI: https://github.com/glpi-project/inventory_format/blob/19e213003f82d1343bfbb304f99d38ae795c0871/inventory.schema.json
 
 Schema validation is not a GLPI runtime test. The standalone printer importer unconditionally sets have_usb=0 and have_ethernet=1 in its prepared input; whether locks or inventory rules preserve the existing record needs testing. MainAsset can also change agent associations. A successful PrinterLog update alone is insufficient. Existing native inventory and production collector behavior remain unchanged. The separate plugin is retained as a fallback, not required for this experiment.
+
+## Operator acceptance — 2026-12-05
+
+Operator confirmed five checks on synthetic imports after manual correction and field locking: USB remained enabled, Ethernet remained disabled, counter 107, no duplicate printer, and data visible in page counters. This confirms the native file-import path for the test case. Computer associations, agent ownership, production identity matching and automatic HTTPS submission are not yet independently verified. Native GLPI is the preferred route; custom plugin is fallback only. Real counter mapping remains blocked pending validation.
