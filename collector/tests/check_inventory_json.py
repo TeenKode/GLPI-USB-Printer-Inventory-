@@ -40,6 +40,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert inv["itemtype"] == "Printer" and inv["partial"] is True
     assert inv["content"]["network_device"]["serial"] == "TEST1234"
     assert inv["content"]["pagecounters"] == {"total": 66391, "black": 21429, "color": 44962}
+    if len(sys.argv) == 3:
+        import jsonschema
+        schema = json.loads(pathlib.Path(sys.argv[2]).read_text())
+        jsonschema.validate(inv, schema)
+        print("Native preview payload matches pinned GLPI inventory schema")
     path.write_bytes(b"invalid")
     result = subprocess.run([str(exe), "--parse-st2-json", str(path)], capture_output=True)
     assert result.returncode != 0
