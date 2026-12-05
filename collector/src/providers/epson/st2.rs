@@ -5,6 +5,14 @@ pub struct EpsonStatus {
     pub semantics_verified: bool,
 }
 
+/// Candidate interpretation for the observed 32-byte layout only.
+/// Do not promote to normalized counters before simultaneous hardware comparison.
+pub fn candidate_impressions(status:&EpsonStatus)->Option<(u32,u32,u32)>{
+    if status.paper_slots.len()!=8{return None;}
+    let color=status.paper_slots[2]?;
+    let mono=status.paper_slots[3]?;
+    Some((color.checked_add(mono)?,color,mono))
+}
 pub fn parse_st2(data: &[u8]) -> Result<EpsonStatus, &'static str> {
     if data.len() < 12 || &data[..10] != b"@BDC ST2\r\n" {
         return Err("invalid ST2 header");
@@ -76,6 +84,7 @@ mod tests {
         assert_eq!(s.paper_slots, vec![None,None,Some(44962),Some(21429),Some(310),None,Some(525),Some(0)]);
         assert_eq!(s.serial.as_deref(), Some("TEST"));
         assert!(!s.semantics_verified);
+        assert_eq!(candidate_impressions(&s),Some((66391,44962,21429)));
     }
     #[test]
     fn standard_layout() {
