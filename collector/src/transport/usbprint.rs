@@ -70,7 +70,11 @@ pub fn parse_printer_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str
     let lengths=[end,end+2,end+terminator,end+2+terminator];
     let be=usize::from(u16::from_be_bytes([raw[0],raw[1]]));
     let le=usize::from(u16::from_le_bytes([raw[0],raw[1]]));
-    if !lengths.contains(&be) && !lengths.contains(&le) {
+    // Physical L364 trace: 164 returned bytes, prefix A4 A4, 162 ASCII
+    // bytes. Permit repeated full-length byte only for exact short packets.
+    let repeated_len=raw.len()<=255 && raw[0]==raw[1]
+        && usize::from(raw[0])==raw.len() && end==payload.len();
+    if !lengths.contains(&be) && !lengths.contains(&le) && !repeated_len {
         return Err("IEEE1284 length mismatch");
     }
     let id=std::str::from_utf8(&payload[..end]).map_err(|_|"invalid IEEE1284 identity")?.trim();
@@ -186,6 +190,24 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn physical_l364_repeated_length_prefix(){
+        let mut raw=vec![0xa4,0xa4];
+        raw.extend_from_slice(b"MFG:EPSON;CMD:ESCPL2,BDC,D4,D4PX,END4;MDL:L364 Series;CLS:PRINTER;DES:EPSON L364 Series;CID:EpsonStd10;FID:FXN,DPN,WFN,ETN,AFN,DAN,WRN;RID:00;DDS:011180;ELG:0E64;");
+        assert_eq!(raw.len(),164);
+        let id=epson_d4_identity(&raw).unwrap();
+        assert_eq!(id.manufacturer,"EPSON");
+        assert_eq!(id.model,"L364 Series");
+        assert_eq!(id.protocol(),"D4_BDC_AND_END4");
+        assert!(id.has("D4PX"));
+        assert!(parse_printer_identity(&raw[..raw.len()-1]).is_err());
+        let mut bad=raw.clone();bad[1]=0xa3;
+        assert!(parse_printer_identity(&bad).is_err());
+        let mut bad=raw.clone();bad.extend_from_slice(b"X;");
+        assert!(parse_printer_identity(&bad).is_err());
+        let mut bad=raw.clone();bad[20]=0;
+        assert!(parse_printer_identity(&bad).is_err());
     }
     #[test]
     fn generic_printer_and_additional_interface_paths(){
