@@ -38,7 +38,7 @@ pub fn require_idle() -> io::Result<()> {
 }
 #[repr(C)]
 struct Guid { a:u32,b:u16,c:u16,d:[u8;8] }
-const USBPRINT: Guid=Guid{a:0x28d78fad,b:0x5a12,c:0x11d1,d:[0xae,0x5b,0,0xf8,0x03,0xa8,0xc2]};
+const USBPRINT: Guid=Guid{a:0x28d78fad,b:0x5a12,c:0x11d1,d:[0xae,0x5b,0,0,0xf8,0x03,0xa8,0xc2]};
 #[link(name="cfgmgr32")]
 extern "system" {
     fn CM_Get_Device_Interface_List_SizeW(length:*mut u32,guid:*const Guid,device:*const u16,flags:u32)->u32;
@@ -72,4 +72,17 @@ pub fn open_l364(path:&OsStr)->io::Result<File>{
         .ok_or_else(||io::Error::new(io::ErrorKind::NotFound,"device is not present"))?;
     require_idle()?;
     OpenOptions::new().read(true).write(true).share_mode(0).open(actual)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn usbprint_guid_matches_documented_interface() {
+        let g=USBPRINT;
+        let actual=format!("{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            g.a,g.b,g.c,g.d[0],g.d[1],g.d[2],g.d[3],g.d[4],g.d[5],g.d[6],g.d[7]);
+        assert_eq!(format!("#{{{actual}}}"),super::super::usbprint::USBPRINT_SUFFIX);
+        assert_eq!(std::mem::size_of::<Guid>(),16);
+    }
 }
