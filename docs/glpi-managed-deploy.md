@@ -45,3 +45,7 @@ Operator logs show GLPI 12.0.0 wakeup failed with Symfony resolveUrl TypeError b
 ## Physical native preview acceptance — 2026-12-05
 
 Operator Deploy log confirms v0.0.33 `run-managed.cmd --preview-glpi` completed at 22:23:05 local time, exit 0. One USB interface and one supported Epson L364, no errors; wrapped native Printer inventory with serial present, manufacturer EPSON, model L364 Series, partial=true, total candidate 66393, black 21430, color 44963. Export remains disabled and absolute total/copy semantics unverified. Another execution was shown starting at 22:24:05; its completion is not shown. Do not publish the physical serial or host. Next: read-only lookup of the exact serial in existing GLPI records, checking entity, duplicates, historical counters and computer associations before selecting a test-only import strategy. No production submission authorized.
+
+## Existing asset association — 2026-12-05
+
+Operator confirmed the existing Epson L364 printer card has one automatically inventoried computer connection to the pilot host and no page-counter history. The serial stored by standard GLPI inventory is a hexadecimal-looking Windows identifier distinct from the ST2 hardware serial, even after ASCII decoding. Do not change the existing asset serial or infer equality by decoding. Next verify the USBPRINT port / USB parent ContainerID association and reproduce standard agent serial selection, failing closed on ambiguity. No physical identifiers published; export remains disabled.
