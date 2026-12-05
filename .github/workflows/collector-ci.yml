@@ -46,3 +46,36 @@ jobs:
           name: diagnostic-${{ matrix.toolchain }}-${{ matrix.target }}
           path: collector/target/${{ matrix.target }}/release/usb-printer-collector.exe
           if-no-files-found: error
+
+  diagnostic-release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[diagnostic-release]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: diagnostic-*
+          path: artifacts
+      - name: Prepare versioned test binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for toolchain in stable 1.77.2; do
+            for target in i686 x86_64; do
+              cp "artifacts/diagnostic-$toolchain-$target-pc-windows-msvc/usb-printer-collector.exe" "dist/collector-$toolchain-$target.exe"
+            done
+          done
+          (cd dist && sha256sum *.exe > SHA256SUMS.txt)
+      - name: Publish diagnostic prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' collector/Cargo.toml | head -n 1)
+          tag="diagnostic-v${version}-${GITHUB_SHA:0:7}"
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version" --notes "Experimental native USB probe. No installation or GLPI export. Windows 7 runtime and physical USB testing pending. Test on an idle Epson L364 only."
