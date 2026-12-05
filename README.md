@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.15 native diagnostic candidate
+## Current status — 0.0.16 USB trace diagnostic
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -60,3 +60,7 @@ v0.0.14 CI failed on four Windows targets due to a missing zero byte in the USBP
 ### Release naming and physical diagnostic launcher
 
 v0.0.15 CI and prerelease publication succeeded (run 47495242204, tag diagnostic-v0.0.15-86392c5). Future releases MUST label binary filenames by Windows family and bitness: `collector-windows7-x86.exe`, `collector-windows7-x64.exe`, `collector-windows10-11-x86.exe`, `collector-windows10-11-x64.exe`. State Windows 7 SP1 runtime validation explicitly; do not imply support from a compiler-only test. The old v0.0.15 filenames are retained for reproducibility. `scripts/Run-Native-Diagnostic.ps1` selects the appropriate release asset by Windows version and native CPU architecture, verifies the release SHA256 checksum, then runs --version, --list-usb and --probe-auto, buffering all output and cleaning temporary files. The checksum detects corruption, not an independently signed publisher identity. Run only on an idle test printer. No installation or GLPI upload. Launcher and native hardware exchange still require physical acceptance.
+
+### Physical Windows 11 diagnostic (0.0.16)
+
+v0.0.15 launcher v2 passed checksum, version and USB enumeration on Windows 11 x64 with one matching Epson L364. Native exchange failed with an unlocalized empty USB read; physical counter collection is not accepted yet. v0.0.16 uses explicit synchronous CreateFileW/ReadFile/WriteFile with the same flags as the successful C# prototype, RAII handle ownership, bounded raw TX/RX logging, stage-specific errors, and up to three consecutive zero-length read attempts without retransmitting commands. Parent drains worker output concurrently. Test case checks EJL empty-read failure without additional sends. New prerelease uses OS/bitness filenames. Do not deploy or export to GLPI until hardware acceptance. If prior exchange interrupted, verify normal printing before retrying. No EEPROM writes.
