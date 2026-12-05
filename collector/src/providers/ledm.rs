@@ -20,7 +20,7 @@ pub fn parse_usage(xml:&str)->Result<Usage,String>{
         if let Some(close)=tag.strip_prefix('/'){
             if stack.last().copied()!=Some(close){return Err("mismatched XML tag".into());}
             // Match only an immediate child of a known subunit.
-            let parent=stack.get(stack.len().saturating_sub(2)).map(|s|s.rsplit(':').next().unwrap_or("")).unwrap_or("");
+            let parent=stack.len().checked_sub(2).and_then(|i|stack.get(i)).map(|s|s.rsplit(':').next().unwrap_or("")).unwrap_or("");
             let name=close.rsplit(':').next().unwrap_or("");
             let slot=match(parent,name){
                 ("PrinterSubunit","TotalImpressions")=>Some(&mut usage.print_total),
@@ -41,8 +41,10 @@ pub fn parse_usage(xml:&str)->Result<Usage,String>{
             let single=tag.ends_with('/');
             let name=tag.trim_end_matches('/').split_whitespace().next().ok_or("empty XML tag")?;
             if !name.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b':'|b'_'|b'-'|b'.')){return Err("invalid XML name".into());}
-            if !root_seen{root_seen=true;}
-            text="";
+            if !root_seen{
+                if name.rsplit(':').next()!=Some("ProductUsageDyn") || !text.is_empty(){return Err("unexpected LEDM document root".into());}
+                root_seen=true;
+            }
             if !single{stack.push(name);if stack.len()>32{return Err("XML nesting limit".into());}}
             else if stack.is_empty(){root_closed=true;}
         }
