@@ -5,6 +5,7 @@ fn timestamp()->u64{std::time::SystemTime::now().duration_since(std::time::UNIX_
 fn hostname()->String{std::env::var("COMPUTERNAME").unwrap_or_default()}
 
 fn print_status(status:EpsonStatus) {
+    if let Some((total,color,mono))=st2::candidate_impressions(&status){println!("CANDIDATE_TOTAL={total}\nCANDIDATE_COLOR={color}\nCANDIDATE_MONO={mono}");}
     if let Some(serial)=status.serial { println!("SERIAL={serial}"); }
     for (i,value) in status.paper_slots.iter().enumerate() {
         println!("PAPER_SLOT_{i}={}",value.map(|v|v.to_string()).unwrap_or_else(||"UNAVAILABLE".into()));
@@ -25,7 +26,7 @@ fn supervised_mode(path:&std::ffi::OsStr, mode:&str)->Result<String,String>{
     let out=child.stdout.take().ok_or("worker stdout missing")?;
     let reader=std::thread::spawn(move || {
         let mut report=String::new();
-        out.take(65536).read_to_string(&mut report).map(|_|report)
+        out.take(524288).read_to_string(&mut report).map(|_|report)
     });
     let start=Instant::now();
     loop {
@@ -130,6 +131,15 @@ fn probe_pjl_single()->Result<(),String>{
     supervised_mode(&paths[0],"--internal-pjl-worker").map(|r|print!("{r}"))
 }
 #[cfg(windows)]
+fn probe_vendor_single()->Result<(),String>{
+    use usb_printer_collector::transport::{windows,usbprint::is_usbprint_path};
+    let paths=windows::list_usbprint().map_err(|e|e.to_string())?;
+    if paths.len()!=1 || !is_usbprint_path(&paths[0].to_string_lossy()){
+        return Err("exactly one present USBPRINT interface required; use explicit path otherwise".into());
+    }
+    supervised_mode(&paths[0],"--internal-vendor-worker").map(|r|print!("{r}"))
+}
+#[cfg(windows)]
 fn collect_json()->Result<(),String>{
     use usb_printer_collector::transport::{windows,usbprint::is_epson_08d1};
     let mut observations=Vec::new();
@@ -198,6 +208,12 @@ fn main(){
         #[cfg(windows)]
         (Some(a),None,None) if a=="--probe-pjl-single"=>probe_pjl_single(),
         #[cfg(windows)]
+        (Some(a),Some(path),None) if a=="--probe-vendor"=>supervised_mode(&path,"--internal-vendor-worker").map(|r|print!("{r}")),
+        #[cfg(windows)]
+        (Some(a),None,None) if a=="--probe-vendor-single"=>probe_vendor_single(),
+        #[cfg(windows)]
+        (Some(a),Some(path),None) if a=="--internal-vendor-worker"=>usb_printer_collector::transport::windows::probe_vendor(&path).map_err(|e|{println!("ERROR={e}");e}),
+        #[cfg(windows)]
         (Some(a),Some(path),None) if a=="--internal-printer-id-worker"=>usb_printer_collector::transport::windows::identify_printer(&path).map_err(|e|{println!("ERROR={e}");e.to_string()}),
         #[cfg(windows)]
         (Some(a),Some(path),None) if a=="--internal-pjl-worker"=>usb_printer_collector::transport::windows::probe_pjl(&path).map_err(|e|{println!("ERROR={e}");e}),
@@ -217,7 +233,7 @@ fn main(){
             } else if a=="--internal-epson-overlapped-worker" {windows::open_epson_overlapped(&path).map_err(|e|e.to_string()).and_then(session::collect)} else {windows::open_epson(&path).map_err(|e|e.to_string()).and_then(session::collect)};
             match r {Ok(s)=>{println!("D4_EXIT=OK");if a=="--internal-epson-json-worker"{println!("OBSERVATION_JSON={}",inventory::epson_observation(&s));}else{print_status(s);}Ok(())},Err(e)=>{println!("ERROR={e}");Err(e)}}
         }
-        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --parse-st2-json FILE | --collect | --list-usb | --list-epson-interfaces | --identify-all-printers | --identify-printer USBPRINT_PATH | --probe-pjl USBPRINT_PATH | --probe-pjl-single | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
+        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --parse-st2-json FILE | --collect | --list-usb | --list-epson-interfaces | --identify-all-printers | --identify-printer USBPRINT_PATH | --probe-pjl USBPRINT_PATH | --probe-pjl-single | --probe-vendor USBPRINT_PATH | --probe-vendor-single | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
     };
     if let Err(e)=result{eprintln!("{e}");std::process::exit(1);}
 }
