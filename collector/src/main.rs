@@ -224,6 +224,23 @@ fn managed_collect_json(preview:bool)->Result<(),String>{
     println!("{}",inventory::managed_report(&hostname(),timestamp(),if preview{"glpi_native_preview"}else{"glpi_managed_dry_run"},detected,&observations,&identities,&errors));
     if errors.is_empty(){Ok(())}else{Err("managed collection failed; see JSON errors".into())}
 }
+#[cfg(windows)]
+fn inject_glpi(url:&str)->Result<(),String>{
+    use usb_printer_collector::{pilot,transport::{windows,usbprint::is_usbprint_path}};
+    pilot::validate_url(url)?;
+    let paths=windows::list_usbprint().map_err(|e|e.to_string())?;
+    // Pilot: do not partially submit a multi-device or ambiguous host.
+    if paths.len()!=1 || !is_usbprint_path(&paths[0].to_string_lossy()){
+        return Err("experimental native import requires exactly one present USBPRINT interface".into());
+    }
+    let result=supervised_mode(&paths[0],"--internal-native-inject-worker")?;
+    let mut bodies=result.lines().filter_map(|l|l.strip_prefix("INVENTORY_JSON="));
+    let mut ids=result.lines().filter_map(|l|l.strip_prefix("INJECTOR_UUID="));
+    match (bodies.next(),bodies.next(),ids.next(),ids.next()){
+        (Some(body),None,Some(id),None) if body.starts_with('{')&&body.ends_with('}')=>pilot::submit(url,id,body),
+        _=>Err("invalid or missing native worker payload; nothing sent".into())
+    }
+}
 fn main(){
     let mut args=std::env::args_os().skip(1);
     let result=match (args.next(),args.next(),args.next()){
@@ -260,6 +277,20 @@ fn main(){
         (Some(a),None,None) if a=="--managed-collect"=>managed_collect_json(false),
         #[cfg(windows)]
         (Some(a),None,None) if a=="--preview-glpi"=>managed_collect_json(true),
+        #[cfg(windows)]
+        (Some(a),Some(url),None) if a=="--inject-glpi"=>url.to_str().ok_or("invalid URL encoding".to_owned()).and_then(inject_glpi),
+        #[cfg(windows)]
+        (Some(a),Some(path),None) if a=="--internal-native-inject-worker"=>{
+            use usb_printer_collector::{pilot,transport::{windows,usb_registry}};
+            windows::managed_collect(&path).and_then(|status|{
+                let status=status.ok_or("unsupported printer profile; nothing sent")?;
+                let association=usb_registry::associate(&path.to_string_lossy())?;
+                let body=pilot::payload(&status,&association).map_err(str::to_owned)?;
+                println!("INJECTOR_UUID={}",&association.container_id[1..37]);
+                println!("INVENTORY_JSON={body}");
+                Ok(())
+            }).map_err(|e|{println!("ERROR={e}");e})
+        },
         #[cfg(windows)]
         (Some(a),Some(path),None) if a=="--internal-managed-worker" || a=="--internal-managed-preview-worker"=>{
             match usb_printer_collector::transport::windows::managed_collect(&path){
@@ -315,7 +346,7 @@ fn main(){
             } else if a=="--internal-epson-overlapped-worker" {windows::open_epson_overlapped(&path).map_err(|e|e.to_string()).and_then(session::collect)} else {windows::open_epson(&path).map_err(|e|e.to_string()).and_then(session::collect)};
             match r {Ok(s)=>{println!("D4_EXIT=OK");if a=="--internal-epson-json-worker"{println!("OBSERVATION_JSON={}",inventory::epson_observation(&s));}else{print_status(s);}Ok(())},Err(e)=>{println!("ERROR={e}");Err(e)}}
         }
-        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-ledm FILE | --parse-st2 FILE | --parse-st2-json FILE | --parse-st2-preview FILE | --collect | --managed-collect | --preview-glpi | --list-usb | --list-epson-interfaces | --identify-all-printers | --identify-printer USBPRINT_PATH | --probe-pjl USBPRINT_PATH | --probe-pjl-single | --probe-vendor USBPRINT_PATH | --probe-vendor-single | --list-hp-ews | --probe-hp-ews USB_PATH | --probe-hp-ews-single | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
+        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-ledm FILE | --parse-st2 FILE | --parse-st2-json FILE | --parse-st2-preview FILE | --collect | --managed-collect | --preview-glpi | --inject-glpi URL (experimental) | --list-usb | --list-epson-interfaces | --identify-all-printers | --identify-printer USBPRINT_PATH | --probe-pjl USBPRINT_PATH | --probe-pjl-single | --probe-vendor USBPRINT_PATH | --probe-vendor-single | --list-hp-ews | --probe-hp-ews USB_PATH | --probe-hp-ews-single | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
     };
     if let Err(e)=result{eprintln!("{e}");std::process::exit(1);}
 }

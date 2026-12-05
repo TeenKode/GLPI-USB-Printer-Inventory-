@@ -4,4 +4,4 @@ version = 3
 
 [[package]]
 name = "usb-printer-collector"
-version = "0.0.35"
+version = "0.0.40"

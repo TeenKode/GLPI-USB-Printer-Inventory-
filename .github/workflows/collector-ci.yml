@@ -84,6 +84,12 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw 'Expected rejection of arbitrary CLI flags' }
           & $launcher --preview-glpi extra
           if ($LASTEXITCODE -ne 2) { throw 'Expected rejection of additional arguments' }
+          & $launcher --inject-glpi
+          if ($LASTEXITCODE -ne 2) { throw 'Missing endpoint must be rejected' }
+          & $launcher --inject-glpi 'http://example.invalid/front/inventory.php'
+          if ($LASTEXITCODE -ne 1) { throw 'No printer must not submit' }
+          & $launcher --inject-glpi 'file:///invalid'
+          if ($LASTEXITCODE -ne 1) { throw 'Invalid endpoint must not submit' }
           Remove-Item $exe
           & $launcher
           if ($LASTEXITCODE -ne 2) { throw 'Expected missing EXE failure' }
@@ -143,7 +149,7 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' collector/Cargo.toml | head -n 1)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          archive="glpi-deploy-dry-run-v${version}.zip"
+          archive="glpi-deploy-v${version}.zip"
           mkdir deploy-bundle
           files=(collector-windows7-x86.exe collector-windows7-x64.exe collector-windows10-11-x86.exe collector-windows10-11-x64.exe run-managed.cmd)
           (cd dist && sha256sum -c SHA256SUMS.txt)
@@ -162,4 +168,4 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' collector/Cargo.toml | head -n 1)
           tag="diagnostic-v${version}-${GITHUB_SHA:0:7}"
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Native USB diagnostic only; no installation or GLPI export. glpi-deploy-dry-run-v${version}.zip contains exactly four executables and run-managed.cmd; verify GLPI-DEPLOY-SHA256.txt before attaching the ZIP with Uncompress enabled in GLPI Deploy. check-injector.cmd is a separate optional diagnostic asset. Test on an idle Epson L364."
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Default diagnostic modes remain read-only. Explicit --inject-glpi URL enables experimental L364 native import via installed Injector; exactly one USBPRINT interface required, server-side identity/locks/entity and counter semantics remain operator responsibility. glpi-deploy-v${version}.zip contains exactly four executables and run-managed.cmd; verify GLPI-DEPLOY-SHA256.txt before attaching the ZIP with Uncompress enabled in GLPI Deploy. check-injector.cmd is a separate optional diagnostic asset. Test on an idle Epson L364."

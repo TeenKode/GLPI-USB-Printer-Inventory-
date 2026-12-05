@@ -1,12 +1,17 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-rem GLPI Inventory Deploy entry point. No install, service, task or network.
-rem Accept only the two read-only diagnostic modes; never forward arbitrary flags.
+rem Default is read-only; native import requires explicit --inject-glpi URL.
 set "MODE=--managed-collect"
+if /i "%~1"=="--inject-glpi" goto inject_mode
 if not "%~2"=="" goto invalid_mode
 if "%~1"=="" goto select_platform
 if /i not "%~1"=="--preview-glpi" goto invalid_mode
 set "MODE=--preview-glpi"
+goto select_platform
+:inject_mode
+if "%~2"=="" goto invalid_mode
+if not "%~3"=="" goto invalid_mode
+set "MODE=--inject-glpi"
 :select_platform
 set "BUILD="
 set "PRODUCT="
@@ -33,7 +38,11 @@ if not exist "%EXE%" (
     >&2 echo ERROR=Missing collector for selected Windows family and architecture
     exit /b 2
 )
+if "%MODE%"=="--inject-glpi" goto send
 "%EXE%" %MODE%
+exit /b %ERRORLEVEL%
+:send
+"%EXE%" --inject-glpi "%~2"
 exit /b %ERRORLEVEL%
 
 :unsupported
