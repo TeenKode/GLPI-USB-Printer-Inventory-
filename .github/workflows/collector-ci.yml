@@ -80,6 +80,20 @@ jobs:
           & $launcher
           if ($LASTEXITCODE -ne 2) { throw 'Expected missing EXE failure' }
           exit 0
+      - name: Exercise Injector preflight missing installation
+        if: runner.os == 'Windows' && matrix.toolchain == 'stable' && matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = (Resolve-Path ../deploy/check-injector.cmd).Path
+          $empty = Join-Path $env:RUNNER_TEMP 'no glpi installed'
+          New-Item -ItemType Directory -Path $empty -Force | Out-Null
+          $env:ProgramFiles = $empty
+          $env:ProgramW6432 = $empty
+          ${env:ProgramFiles(x86)} = $empty
+          $result = & $script
+          if ($LASTEXITCODE -ne 2 -or $result -notcontains 'INJECTOR_CANDIDATES=0') { throw 'Expected missing Injector rejection' }
+          exit 0
       - name: Upload diagnostic binary
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
@@ -119,7 +133,7 @@ jobs:
           set -euo pipefail
           mkdir deploy-bundle
           cp dist/*.exe dist/SHA256SUMS.txt deploy-bundle/
-          cp deploy/run-managed.cmd docs/glpi-managed-deploy.md deploy-bundle/
+          cp deploy/run-managed.cmd deploy/check-injector.cmd docs/glpi-managed-deploy.md deploy-bundle/
           (cd deploy-bundle && sha256sum -c SHA256SUMS.txt && zip -q ../dist/glpi-deploy-dry-run.zip *)
           unzip -t dist/glpi-deploy-dry-run.zip
           (cd dist && sha256sum glpi-deploy-dry-run.zip > GLPI-DEPLOY-SHA256.txt)
