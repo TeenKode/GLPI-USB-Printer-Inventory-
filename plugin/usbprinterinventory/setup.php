@@ -6,13 +6,14 @@ function plugin_init_usbprinterinventory(): void
 {
     global $PLUGIN_HOOKS;
     $PLUGIN_HOOKS['csrf_compliant']['usbprinterinventory'] = true;
+    $PLUGIN_HOOKS['config_page']['usbprinterinventory'] = 'front/config.php';
 }
 
 function plugin_version_usbprinterinventory(): array
 {
     return [
         'name' => 'USB Printer Inventory',
-        'version' => '0.0.37',
+        'version' => '0.0.38',
         'author' => 'TeenKode',
         'license' => 'GPLv2+',
         'homepage' => 'https://github.com/TeenKode/GLPI-USB-Printer-Inventory-',

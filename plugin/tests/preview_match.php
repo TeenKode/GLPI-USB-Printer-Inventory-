@@ -83,3 +83,31 @@ foreach ([
 }
 check($DB->tables === $baseline, 'no data mutated');
 echo "Read-only preview matching tests passed\n";
+
+
+// Exercise the complete inspector-to-matcher path using actual GLPI 12
+// table/field names and an operator-selected computer, not report.host.
+require __DIR__ . '/../usbprinterinventory/src/DeployInspector.php';
+$DB->tables = $baseline + [
+    'glpi_agents' => [['id' => 9, 'itemtype' => 'Computer', 'items_id' => 42]],
+    'glpi_plugin_glpiinventory_taskjobs' => [['id' => 4, 'method' => 'deployinstall']],
+    'glpi_plugin_glpiinventory_deploypackages' => [['id' => 11]],
+    'glpi_plugin_glpiinventory_taskjobstates' => [[
+        'id' => 23, 'plugin_glpiinventory_taskjobs_id' => 4, 'agents_id' => 9,
+        'itemtype' => 'PluginGlpiinventoryDeployPackage', 'items_id' => 11, 'state' => 3,
+    ]],
+    'glpi_plugin_glpiinventory_taskjoblogs' => [
+        ['id' => 1, 'plugin_glpiinventory_taskjobstates_id' => 23, 'state' => 6,
+            'items_id' => 11, 'itemtype' => 'PluginGlpiinventoryDeployPackage',
+            'comment' => 'Actions:action #1: ' . json_encode($report, JSON_THROW_ON_ERROR)],
+        ['id' => 2, 'plugin_glpiinventory_taskjobstates_id' => 23, 'state' => 2,
+            'items_id' => 11, 'itemtype' => 'PluginGlpiinventoryDeployPackage',
+            'comment' => 'job successfully completed'],
+    ],
+];
+$before = $DB->tables;
+$out = \GlpiPlugin\Usbprinterinventory\DeployInspector::inspectLatest(4, 11, 42, $now);
+check($out['match']['results'][0]['printer_id'] === 17, 'end-to-end diagnostic match');
+check($out['agent_origin_authenticated'] === false && $out['write_allowed'] === false, 'no write authorization');
+check($DB->tables === $before, 'inspection does not mutate DB');
+echo "Deploy-to-asset diagnostic integration contract passed\n";
