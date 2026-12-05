@@ -1,5 +1,8 @@
 name: Collector Rust CI
 on: [push, pull_request]
+concurrency:
+  group: collector-ci-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -33,6 +36,9 @@ jobs:
       - run: cargo +${{ matrix.toolchain }} test --locked --target ${{ matrix.target }}
       - run: cargo +${{ matrix.toolchain }} build --release --locked --target ${{ matrix.target }}
       - run: cargo +${{ matrix.toolchain }} run --release --locked --target ${{ matrix.target }} -- --version
+      - name: Exercise Windows discovery without requiring hardware
+        if: runner.os == 'Windows'
+        run: cargo +${{ matrix.toolchain }} run --release --locked --target ${{ matrix.target }} -- --list-usb
       - name: Upload diagnostic binary
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
