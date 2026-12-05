@@ -79,3 +79,7 @@ Totals: Epson 27, HP 19, Brother 14, Pantum 13, Canon 10, Samsung 4, Xerox 2, Ky
 All model names derived from queue names are discovery hints, not hardware identity. Support means physical count comparison, normal printing after collection, repeatable measurements, verified serial identity, correct counter semantics, and safe native GLPI association. Track per-model status separately. No real counters may be exported before the relevant gates pass.
 
 Prior reference: docs/printer-protocol-research.md. Keep Windows 7 SP1/10/11 x86/x64, existing drivers, one Rust EXE, no reset/maintenance commands, and the installed GLPI Injector.
+
+### Epson L364 physical test — diagnostic 0.0.25
+
+Operator supplied a successful Windows 11 x64 OVERLAPPED trace for VID 04b8/PID 08d1/MI 01. D4 init, EPSON-CTRL open, credit request/grant, ST2 receive, channel close and D4 exit all succeeded; attempted 1, errors 0, exit 0. Candidate color 44962, mono 21429, sum 66391; additional slots 310, 525, 0. Actual serial and host identifiers are omitted. Transport gate passed on this device, but physical counter semantics, post-test printing, controlled deltas and GLPI export remain unverified. Separate IEEE1284 identity test on 0.0.25 failed on length mismatch; 0.0.26 adds bounded length conventions and diagnostic bytes; CI 47508666884 passed, hardware retest pending. Do not mark whole-model support complete.
