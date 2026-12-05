@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.11 native foundation
+## Current status — 0.0.12 Rust foundation
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -38,3 +38,9 @@ Physical v0.0.8: all 512 EEPROM reads verified, clean exit. Exact LE matches: 0x
 Physical v0.0.9: targeted 32-byte read succeeded, clean exit. EEPROM LE32: 0190=0, 0194=0, 0198=525, 019C=21429, 01A0=44437, 01A4=310, 01A8=256, 01AC=0. Observed ST2 slot 2 equals EEPROM 01A0 + 0198 (44962); this relationship is a hypothesis until repeated with changed counters. Epson ET-4500 programming manual §7.11 documents the first five ST2 paper-count fields as sheets, faces, color faces, monochrome faces, blank faces; L364 extended 32-byte layout is not independently documented. v0.0.10 shows these provisional labels and candidate sums 66391 (nonblank faces) and 66701 (all faces), never exports to GLPI. Further controlled or naturally observed print increments and/or driver counter comparison needed before acceptance. Source: https://www.manualslib.com/manual/1600069/Epson-Et-4500.html . Production should prefer one ST2 read over full EEPROM scans.
 
 Physical v0.0.10: ST2 collection repeated successfully, same values and clean exit. Counter meanings are still provisional; no controlled changes observed. v0.0.11 introduces C++17 ST2 parsing with bounds checks, duplicate detection, null sentinel handling, anonymized physical counter fixture and malformed-input tests. CI matrix covers Linux and Windows Win32/x64. The native target is a parser test executable only, not a deployable collector. Windows 7 compatibility and native USB transport are still pending. Build with `cmake -S collector -B build`, `cmake --build build --config Release`, and `ctest --test-dir build -C Release --output-on-failure`.
+
+### Rust migration (0.0.12)
+
+The active collector is now a dependency-free Rust 2021 crate. ST2 parsing and regression cases have been ported; D4 framing and control replies have pure unit tests based on the physical trace. The CLI only supports --version and offline --parse-st2 FILE. It does not yet perform USB I/O or transmit to GLPI. The C++ implementation remains historical reference only; its CI passed at a35b8d5. Active CI now builds/tests stable Rust on Linux and Windows x86/x64, plus Rust 1.77.2 on Windows x86/x64 as a provisional legacy compatibility profile. Static MSVC CRT is requested. Rust 1.78 changed standard Windows targets to Windows 10; 1.77.2 is a transitional legacy compiler, not a maintained security branch. Actual Windows 7 SP1 tests, import audits and evaluation of modern Tier 3 win7 targets are required before claiming Windows 7 support. See https://blog.rust-lang.org/2024/02/26/Windows-7/ and https://doc.rust-lang.org/rustc/platform-support/win7-windows-msvc.html. Do not deploy the parser-only binary. Next: bounded native USB transport, provider discovery, hardware validation, GLPI plugin, versioned Deploy packages.
+
+Build from collector/: `cargo test --locked`, `cargo build --release --locked`.
