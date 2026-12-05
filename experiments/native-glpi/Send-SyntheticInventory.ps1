@@ -10,8 +10,8 @@ $ProgressPreference = 'SilentlyContinue'
 if (!$ConfirmTestInstance) { throw 'Explicit test-instance confirmation required' }
 $uri = [Uri]$InventoryUrl
 if (!$uri.IsAbsoluteUri -or $uri.Scheme -notin @('http','https') -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or
-    ($uri.AbsolutePath -notmatch '(/Inventory|/front/inventory\.php)/?$')) {
-    throw 'Specify a full HTTP or HTTPS inventory endpoint, not a UI or login URL'
+    ($uri.AbsolutePath -notmatch '(/Inventory|/front/inventory\.php|/(marketplace|plugins)/glpiinventory(?:/index\.php)?)/?$')) {
+    throw 'Specify a full HTTP or HTTPS inventory endpoint (native or GLPI Inventory plugin), not a UI or login URL'
 }
 if ($uri.Scheme -eq 'http' -and !$AllowHttp) { throw 'HTTP requires explicit -AllowHttp; use only on a trusted isolated LAN' }
 if ($uri.Scheme -eq 'https') { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 }
