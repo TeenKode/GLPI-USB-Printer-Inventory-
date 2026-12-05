@@ -17,3 +17,7 @@ The command enumerates present USBPRINT interfaces, identifies each on an exclus
 5. Only then enable a centrally assigned pilot send action. Use the same GLPI target and credential policy as the existing deployment, without a second persistent configuration system. Do not assume Injector inherits agent authentication or TLS settings. No production submission is enabled in 0.0.28.
 
 Pantum remains P0 alongside Epson and HP. Extend the provider dispatcher only with capability and model evidence; unknown devices are not silently treated as supported. MeshCentral is a development diagnostic tool, not a production control plane.
+
+## Native inventory preview (0.0.30)
+
+On the single L364 pilot, run the selected executable with `--preview-glpi` instead of `--managed-collect`. This is an explicit read-only diagnostic. It uses the same exact model and capability gate, checks serial and candidate arithmetic, and emits a wrapped proposed Printer inventory containing only total/black/color candidates. The wrapper deliberately is not an injector input; `preview_only=true`, `glpi_export_allowed=false`, absolute total and copy semantics unverified. The preview deviceid is not approved for production use. Do not upload the preview or extract and submit its nested inventory. No new configuration, service, or local schedule. The default Deploy launcher continues to run the original dry-run.
