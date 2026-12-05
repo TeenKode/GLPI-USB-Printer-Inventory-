@@ -5,7 +5,7 @@ declare(strict_types=1);
 function plugin_usbprinterinventory_install(): bool
 {
     global $DB;
-    $migration = new Migration('0.0.19');
+    $migration = new Migration('0.0.36');
     if (!$DB->tableExists('glpi_plugin_usbprinterinventory_reports')) {
         $sql = "CREATE TABLE IF NOT EXISTS glpi_plugin_usbprinterinventory_reports (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT,

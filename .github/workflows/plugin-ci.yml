@@ -24,3 +24,5 @@ jobs:
           coverage: none
       - run: find plugin -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: php plugin/tests/validator.php
+
+      - run: php plugin/tests/preview_match.php
