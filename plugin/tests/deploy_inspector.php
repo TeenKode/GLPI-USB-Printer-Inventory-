@@ -37,3 +37,30 @@ foreach ($badCases as $case) {
     check($rejected, 'invalid log accepted');
 }
 echo "Deploy log extraction tests passed\n";
+
+
+// Exact metadata shape from the physical GLPI 12 pilot, synthetic payload.
+$unbound = ['id' => 1, 'state' => 7, 'items_id' => 0, 'itemtype' => null, 'comment' => ''];
+$physical = [$unbound, logrow(2, 6, 'Проверка:starting'),
+    logrow(3, 6, 'Действия:action #1: ' . $json),
+    logrow(4, 6, 'Действия:action #1, processing success'),
+    logrow(5, 2, 'job successfully completed')];
+check(DeployInspector::extractPreview($physical, 11) === $json, 'unbound initial prepared marker');
+foreach ([
+    static function (&$l) { $l[0]['comment'] = 'unexpected'; },
+    static function (&$l) { $l[0]['state'] = 6; },
+    static function (&$l) { $l[0]['items_id'] = 99; },
+    static function (&$l) { $l[0]['itemtype'] = 'Computer'; },
+    static function (&$l) { $l[1] = $l[0]; $l[1]['id'] = 2; },
+    static function (&$l) { $l[2]['id'] = 2; },
+    static function (&$l) { $l[2]['items_id'] = 0; $l[2]['itemtype'] = null; },
+    static function (&$l) { $l[4]['items_id'] = 0; $l[4]['itemtype'] = null; },
+] as $mutate) {
+    $bad = $physical;
+    $mutate($bad);
+    $rejected = false;
+    try { DeployInspector::extractPreview($bad, 11); }
+    catch (RuntimeException $e) { $rejected = true; }
+    check($rejected, 'invalid unbound log accepted');
+}
+echo "Physical prepared-marker regression tests passed\n";

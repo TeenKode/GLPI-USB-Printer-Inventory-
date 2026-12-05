@@ -47,7 +47,24 @@ if (isset($_GET['inspect'])) {
         $result = DeployInspector::inspectLatest($ids[0], $ids[1], $ids[2], time());
     } catch (InvalidArgumentException | RuntimeException | JsonException $e) {
         // Do not expose DB exceptions, paths, or client-supplied strings.
-        $error = 'Inspection failed. Verify the IDs, active plugin and recent successful preview. Use the server CLI for details.';
+        $safeReasons = [
+            'inconsistent job log',
+            'latest matching deployment has not finished successfully',
+            'missing or excessive job logs',
+            'failed or inconsistent job completion',
+            'no successful preview completion',
+            'multiple or oversized preview records',
+            'no complete preview in deployment logs',
+            'unsupported or failed preview',
+            'stale or future preview',
+            'computer not active',
+            'job is not package deployment',
+            'GLPI Inventory must be active',
+            'All three positive IDs are required',
+        ];
+        $error = in_array($e->getMessage(), $safeReasons, true)
+            ? 'Inspection failed: ' . $e->getMessage()
+            : 'Inspection failed. Verify the IDs and recent preview. Use the server CLI for details.';
     } catch (Throwable $e) {
         $error = 'Inspection unavailable. Check GLPI server logs and installed plugin compatibility.';
     }

@@ -80,12 +80,24 @@ final class DeployInspector
         $finished = false;
         $lastId = 0;
         foreach ($logs as $log) {
-            if ((int)$log['id'] <= $lastId
-                || (int)$log['items_id'] !== $packageId
+            if ((int)$log['id'] <= $lastId) {
+                throw new RuntimeException('inconsistent job log');
+            }
+            // GLPI Inventory 1.7.0 inserts a single unbound, empty PREPARED
+            // marker at the beginning of a run. It is not agent output.
+            $prepared = $lastId === 0
+                && (int)$log['state'] === 7
+                && (int)$log['items_id'] === 0
+                && $log['itemtype'] === null
+                && $log['comment'] === '';
+            $lastId = (int)$log['id'];
+            if ($prepared) {
+                continue;
+            }
+            if ((int)$log['items_id'] !== $packageId
                 || $log['itemtype'] !== 'PluginGlpiinventoryDeployPackage') {
                 throw new RuntimeException('inconsistent job log');
             }
-            $lastId = (int)$log['id'];
             $comment = (string)$log['comment'];
             $state = (int)$log['state'];
             if ($state === 4 || $finished) {

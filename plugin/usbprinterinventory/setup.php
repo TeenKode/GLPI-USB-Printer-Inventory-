@@ -13,7 +13,7 @@ function plugin_version_usbprinterinventory(): array
 {
     return [
         'name' => 'USB Printer Inventory',
-        'version' => '0.0.38',
+        'version' => '0.0.39',
         'author' => 'TeenKode',
         'license' => 'GPLv2+',
         'homepage' => 'https://github.com/TeenKode/GLPI-USB-Printer-Inventory-',
