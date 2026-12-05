@@ -1,6 +1,6 @@
 [package]
 name = "usb-printer-collector"
-version = "0.0.34"
+version = "0.0.35"
 edition = "2021"
 rust-version = "1.77"
 publish = false

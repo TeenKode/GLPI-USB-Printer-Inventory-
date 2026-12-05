@@ -141,12 +141,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' collector/Cargo.toml | head -n 1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          archive="glpi-deploy-dry-run-v${version}.zip"
           mkdir deploy-bundle
-          cp dist/*.exe dist/SHA256SUMS.txt deploy-bundle/
-          cp deploy/run-managed.cmd deploy/check-injector.cmd docs/glpi-managed-deploy.md deploy-bundle/
-          (cd deploy-bundle && sha256sum -c SHA256SUMS.txt && zip -q ../dist/glpi-deploy-dry-run.zip *)
-          unzip -t dist/glpi-deploy-dry-run.zip
-          (cd dist && sha256sum glpi-deploy-dry-run.zip > GLPI-DEPLOY-SHA256.txt)
+          files=(collector-windows7-x86.exe collector-windows7-x64.exe collector-windows10-11-x86.exe collector-windows10-11-x64.exe run-managed.cmd)
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          for file in "${files[@]:0:4}"; do cp "dist/$file" deploy-bundle/; done
+          cp deploy/run-managed.cmd deploy-bundle/
+          (cd deploy-bundle && zip -q "../dist/$archive" "${files[@]}")
+          unzip -t "dist/$archive"
+          diff <(printf '%s\n' "${files[@]}" | sort) <(unzip -Z1 "dist/$archive" | sort)
+          (cd dist && sha256sum "$archive" > GLPI-DEPLOY-SHA256.txt)
+          cp deploy/check-injector.cmd dist/
       - name: Publish diagnostic prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,4 +162,4 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' collector/Cargo.toml | head -n 1)
           tag="diagnostic-v${version}-${GITHUB_SHA:0:7}"
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Native USB diagnostic only; no installation or GLPI export. glpi-deploy-dry-run.zip includes all four executables and the offline Deploy launcher; verify GLPI-DEPLOY-SHA256.txt before importing package files. Test on an idle Epson L364."
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Native USB diagnostic only; no installation or GLPI export. glpi-deploy-dry-run-v${version}.zip contains exactly four executables and run-managed.cmd; verify GLPI-DEPLOY-SHA256.txt before attaching the ZIP with Uncompress enabled in GLPI Deploy. check-injector.cmd is a separate optional diagnostic asset. Test on an idle Epson L364."
