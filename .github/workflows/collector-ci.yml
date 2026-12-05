@@ -76,9 +76,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Deploy launcher failed' }
           $json = ($report -join "`n") | ConvertFrom-Json
           if ($json.collection_mode -ne 'glpi_managed_dry_run' -or $json.status -ne 'ok' -or $json.glpi_export_allowed -ne $false -or $json.printers.Count -ne 0) { throw 'Unexpected managed report' }
+          $preview = & $launcher --preview-glpi
+          if ($LASTEXITCODE -ne 0) { throw 'Deploy preview launcher failed' }
+          $json = ($preview -join "`n") | ConvertFrom-Json
+          if ($json.collection_mode -ne 'glpi_native_preview' -or $json.status -ne 'ok' -or $json.glpi_export_allowed -ne $false -or $json.printers.Count -ne 0) { throw 'Unexpected preview report' }
+          & $launcher --version
+          if ($LASTEXITCODE -ne 2) { throw 'Expected rejection of arbitrary CLI flags' }
+          & $launcher --preview-glpi extra
+          if ($LASTEXITCODE -ne 2) { throw 'Expected rejection of additional arguments' }
           Remove-Item $exe
           & $launcher
           if ($LASTEXITCODE -ne 2) { throw 'Expected missing EXE failure' }
+          & $launcher --preview-glpi
+          if ($LASTEXITCODE -ne 2) { throw 'Expected missing preview EXE failure' }
           exit 0
       - name: Exercise Injector preflight missing installation
         if: runner.os == 'Windows' && matrix.toolchain == 'stable' && matrix.target == 'x86_64-pc-windows-msvc'

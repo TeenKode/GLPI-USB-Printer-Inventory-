@@ -2,9 +2,9 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Managed pilot — 0.0.28
+## Managed pilot — 0.0.33
 
-GLPI is the sole production control plane. See [GLPI-managed deployment pilot](docs/glpi-managed-deploy.md). Native `--managed-collect` is a dry-run: exact L364 identity plus D4/BDC and USB hardware profile gate, same-handle overlapped ST2 read, JSON report, no upload. Other devices are identified only. Earlier diagnostic history below is retained for reproducibility.
+GLPI is the sole production control plane. See [GLPI-managed deployment pilot](docs/glpi-managed-deploy.md). Native `--managed-collect` is a dry-run: exact L364 identity plus D4/BDC and USB hardware profile gate, same-handle overlapped ST2 read, JSON report, no upload. Other devices are identified only. GLPI Deploy can also invoke `run-managed.cmd --preview-glpi` to review a proposed native payload without sending it, or `check-injector.cmd` for a local Injector preflight. All three actions remain diagnostic; production export is disabled. Earlier diagnostic history below is retained for reproducibility.
 
 ## Historical status — 0.0.18 structured observations
 

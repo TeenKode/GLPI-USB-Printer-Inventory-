@@ -1,6 +1,13 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 rem GLPI Inventory Deploy entry point. No install, service, task or network.
+rem Accept only the two read-only diagnostic modes; never forward arbitrary flags.
+set "MODE=--managed-collect"
+if not "%~2"=="" goto invalid_mode
+if "%~1"=="" goto select_platform
+if /i not "%~1"=="--preview-glpi" goto invalid_mode
+set "MODE=--preview-glpi"
+:select_platform
 set "BUILD="
 set "PRODUCT="
 for /f "tokens=3" %%B in ('reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v CurrentBuildNumber 2^>nul') do set "BUILD=%%B"
@@ -26,9 +33,13 @@ if not exist "%EXE%" (
     >&2 echo ERROR=Missing collector for selected Windows family and architecture
     exit /b 2
 )
-"%EXE%" --managed-collect
+"%EXE%" %MODE%
 exit /b %ERRORLEVEL%
 
 :unsupported
 >&2 echo ERROR=Unsupported Windows version or processor architecture
+exit /b 2
+
+:invalid_mode
+>&2 echo ERROR=Unsupported Deploy mode
 exit /b 2
