@@ -45,15 +45,16 @@ extern "system" {
     fn CM_Get_Device_Interface_List_SizeW(length:*mut u32,guid:*const Guid,device:*const u16,flags:u32)->u32;
     fn CM_Get_Device_Interface_ListW(guid:*const Guid,device:*const u16,buffer:*mut u16,length:u32,flags:u32)->u32;
 }
-pub fn list_usbprint()->io::Result<Vec<OsString>> {
+pub fn list_usbprint()->io::Result<Vec<OsString>> { list_interfaces(&USBPRINT) }
+fn list_interfaces(guid:&Guid)->io::Result<Vec<OsString>> {
     // CM_GET_DEVICE_INTERFACE_LIST_PRESENT = 0; CR_BUFFER_SMALL = 0x1a.
     for _ in 0..4 {
         let mut length=0;
-        let rc=unsafe{CM_Get_Device_Interface_List_SizeW(&mut length,&USBPRINT,std::ptr::null(),0)};
+        let rc=unsafe{CM_Get_Device_Interface_List_SizeW(&mut length,guid,std::ptr::null(),0)};
         if rc!=0 {return Err(io::Error::new(io::ErrorKind::Other,format!("CM size CR=0x{rc:x}")));}
         if length==0 || length>1_048_576 {return Err(io::Error::new(io::ErrorKind::InvalidData,"bad USB interface list length"));}
         let mut buffer=vec![0u16;length as usize];
-        let rc=unsafe{CM_Get_Device_Interface_ListW(&USBPRINT,std::ptr::null(),buffer.as_mut_ptr(),length,0)};
+        let rc=unsafe{CM_Get_Device_Interface_ListW(guid,std::ptr::null(),buffer.as_mut_ptr(),length,0)};
         if rc==0x1a {continue;}
         if rc!=0 {return Err(io::Error::new(io::ErrorKind::Other,format!("CM list CR=0x{rc:x}")));}
         let paths=split_multisz(&buffer).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
@@ -63,6 +64,28 @@ pub fn list_usbprint()->io::Result<Vec<OsString>> {
         return Ok(result);
     }
     Err(io::Error::new(io::ErrorKind::Other,"USB interface list changed repeatedly"))
+}
+/// Enumeration only. Never open scanner or vendor interfaces from this command.
+pub fn list_epson_interfaces()->io::Result<()> {
+    use super::usbprint::is_epson_interface;
+    let classes=[
+        ("USBPRINT", USBPRINT, super::usbprint::USBPRINT_SUFFIX),
+        ("IMAGE", Guid{a:0x6bdd1fc6,b:0x810f,c:0x11d0,d:[0xbe,0xc7,0x08,0x00,0x2b,0xe2,0x09,0x2f]}, "#{6bdd1fc6-810f-11d0-bec7-08002be2092f}"),
+        ("USB_DEVICE", Guid{a:0xa5cd7fef,b:0x35b7,c:0x11d0,d:[0xb4,0x20,0,0xc0,0x4f,0x79,0xaa,0xf1]}, "#{a5cd7fef-35b7-11d0-b420-00c04f79aaf1}"),
+        ("WINUSB", Guid{a:0xdee0c8d9,b:0xba4e,c:0x46c5,d:[0x9a,0x2a,0x7d,0x35,0x9e,0x80,0xb4,0xeb]}, "#{dee0c8d9-ba4e-46c5-9a2a-7d359e80b4eb}"),
+    ];
+    let mut failed=false;
+    for (name,guid,suffix) in classes {
+        match list_interfaces(&guid) {
+            Ok(paths)=>{
+                let paths:Vec<_>=paths.iter().filter(|p|is_epson_interface(&p.to_string_lossy(),suffix)).collect();
+                println!("CLASS={name} EPSON_INTERFACES={}",paths.len());
+                for p in paths {println!("CLASS={name} PATH={} DISCOVERY_ONLY=true",p.to_string_lossy());}
+            }
+            Err(e)=>{failed=true;println!("CLASS={name} ERROR={e}");}
+        }
+    }
+    if failed{Err(io::Error::new(io::ErrorKind::Other,"one or more interface classes unavailable"))}else{Ok(())}
 }
 #[repr(C)]
 struct Overlapped {
