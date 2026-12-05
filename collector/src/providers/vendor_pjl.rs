@@ -83,7 +83,7 @@ pub fn exchange<T:Read+Write>(io:&mut T,query:Query,token:&str)->Result<Vec<u8>,
 pub fn named_counters(raw:&[u8])->Result<Vec<(&'static str,u32)>,String>{
     const FIELDS:&[&str]=&["LAS_PAGECOUNT_TOTAL","LAS_PAGECOUNT_MONO_TOTAL","LAS_PAGECOUNT_PCPRINT_MONO","LAS_PAGECOUNT_PCPRINT_COLOR","INK_PAGECOUNT_TOTAL","TotalPagesPrinted","TotalMonochromePagesPrinted","TotalColorPagesPrinted","CopyMonoPagesPrinted","CopyColorPagesPrinted"];
     let text=std::str::from_utf8(raw).map_err(|_|"non-text vendor reply")?;
-    let mut values=Vec::new();
+    let mut values:Vec<(&'static str,u32)>=Vec::new();
     for line in text.lines(){
         let Some((key,value))=line.trim().split_once('=') else{continue;};
         let Some(&key)=FIELDS.iter().find(|&&f|f.eq_ignore_ascii_case(key.trim())) else{continue;};
