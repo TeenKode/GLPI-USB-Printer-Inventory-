@@ -1,22 +1,53 @@
-fn main() {
-    let mut args = std::env::args_os().skip(1);
-    match (args.next(), args.next()) {
-        (Some(a), None) if a == "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
-        (Some(a), Some(path)) if a == "--parse-st2" && args.next().is_none() => {
-            let result = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| {
-                usb_printer_collector::providers::epson::st2::parse_st2(&bytes).map_err(str::to_owned)
-            });
-            match result {
-                Ok(status) => {
-                    for (i, value) in status.paper_slots.iter().enumerate() {
-                        println!("PAPER_SLOT_{i}={}", value.map(|v| v.to_string()).unwrap_or_else(|| "UNAVAILABLE".to_owned()));
-                    }
-                    println!("SEMANTICS_VERIFIED=false");
-                    println!("GLPI_EXPORT=DISABLED");
-                }
-                Err(error) => { eprintln!("{error}"); std::process::exit(1); }
-            }
-        }
-        _ => { eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE\nOffline parser only; USB collection not implemented."); std::process::exit(2); }
+use usb_printer_collector::providers::epson::st2::{self,EpsonStatus};
+fn print_status(status:EpsonStatus) {
+    if let Some(serial)=status.serial { println!("SERIAL={serial}"); }
+    for (i,value) in status.paper_slots.iter().enumerate() {
+        println!("PAPER_SLOT_{i}={}",value.map(|v|v.to_string()).unwrap_or_else(||"UNAVAILABLE".into()));
     }
+    println!("SEMANTICS_VERIFIED=false");
+    println!("GLPI_EXPORT=DISABLED");
+}
+#[cfg(windows)]
+fn supervised(path:&std::ffi::OsStr)->Result<(),String>{
+    use std::{process::{Command,Stdio},time::{Instant,Duration},io::Read};
+    let mut child=Command::new(std::env::current_exe().map_err(|e|e.to_string())?)
+        .arg("--internal-epson-worker").arg(path).stdin(Stdio::null())
+        .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e|e.to_string())?;
+    let start=Instant::now();
+    loop {
+        match child.try_wait(){
+            Ok(Some(status))=>{
+                let mut report=String::new();
+                if let Some(out)=child.stdout.take(){out.take(16384).read_to_string(&mut report).map_err(|e|e.to_string())?;}
+                print!("{report}");
+                if status.success(){return Ok(());}
+                return Err(format!("worker failed: {status}"));
+            }
+            Ok(None) if start.elapsed()<Duration::from_secs(25)=>std::thread::sleep(Duration::from_millis(50)),
+            Ok(None)=>{
+                child.kill().map_err(|e|format!("watchdog termination failed: {e}"))?;
+                return Err("watchdog timeout; USB worker terminated; check normal printing".into());
+            }
+            Err(e)=>{let _=child.kill();return Err(e.to_string());}
+        }
+    }
+}
+fn main(){
+    let mut args=std::env::args_os().skip(1);
+    let result=match (args.next(),args.next(),args.next()){
+        (Some(a),None,None) if a=="--version"=>{println!("{}",env!("CARGO_PKG_VERSION"));Ok(())}
+        (Some(a),Some(path),None) if a=="--parse-st2"=>{
+            std::fs::read(path).map_err(|e|e.to_string()).and_then(|b|st2::parse_st2(&b).map_err(str::to_owned)).map(print_status)
+        }
+        #[cfg(windows)]
+        (Some(a),Some(path),None) if a=="--probe-epson"=>supervised(&path),
+        #[cfg(windows)]
+        (Some(a),Some(path),None) if a=="--internal-epson-worker"=>{
+            use usb_printer_collector::{transport::windows,providers::epson::session};
+            let r=windows::open_l364(&path).map_err(|e|e.to_string()).and_then(session::collect);
+            match r {Ok(s)=>{println!("D4_EXIT=OK");print_status(s);Ok(())},Err(e)=>{println!("ERROR={e}");Err(e)}}
+        }
+        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --probe-epson USBPRINT_PATH (Windows, idle L364 only)");std::process::exit(2);}
+    };
+    if let Err(e)=result{eprintln!("{e}");std::process::exit(1);}
 }
