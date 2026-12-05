@@ -1,4 +1,9 @@
 use usb_printer_collector::providers::epson::st2::{self,EpsonStatus};
+use usb_printer_collector::inventory;
+fn timestamp()->u64{std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs()).unwrap_or(0)}
+#[cfg(windows)]
+fn hostname()->String{std::env::var("COMPUTERNAME").unwrap_or_default()}
+
 fn print_status(status:EpsonStatus) {
     if let Some(serial)=status.serial { println!("SERIAL={serial}"); }
     for (i,value) in status.paper_slots.iter().enumerate() {
@@ -8,10 +13,10 @@ fn print_status(status:EpsonStatus) {
     println!("GLPI_EXPORT=DISABLED");
 }
 #[cfg(windows)]
-fn supervised(path:&std::ffi::OsStr)->Result<String,String>{
+fn supervised(path:&std::ffi::OsStr, structured:bool)->Result<String,String>{
     use std::{process::{Command,Stdio},time::{Instant,Duration},io::Read};
     let mut child=Command::new(std::env::current_exe().map_err(|e|e.to_string())?)
-        .arg("--internal-epson-worker").arg(path).stdin(Stdio::null())
+        .arg(if structured {"--internal-epson-json-worker"} else {"--internal-epson-worker"}).arg(path).stdin(Stdio::null())
         .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e|e.to_string())?;
     let out=child.stdout.take().ok_or("worker stdout missing")?;
     let reader=std::thread::spawn(move || {
@@ -60,7 +65,7 @@ fn discover(probe:bool)->Result<(),String>{
     for path in supported {
         attempted+=1;
         writeln!(report,"=== DEVICE {attempted}: {} ===",path.to_string_lossy()).unwrap();
-        match supervised(path) {
+        match supervised(path,false) {
             Ok(output)=>report.push_str(&output),
             Err(e)=>{
                 errors+=1;
@@ -74,6 +79,40 @@ fn discover(probe:bool)->Result<(),String>{
     print!("{report}");
     if errors==0 {Ok(())} else {Err("one or more probes failed; stopped further device access".into())}
 }
+#[cfg(windows)]
+fn collect_json()->Result<(),String>{
+    use usb_printer_collector::transport::{windows,usbprint::is_epson_08d1};
+    let mut observations=Vec::new();
+    let mut errors=Vec::new();
+    let (mut detected,mut supported)=(0,0);
+    match windows::list_usbprint(){
+        Err(e)=>errors.push(format!("USB enumeration: {e}")),
+        Ok(paths)=>{
+            detected=paths.len();
+            let candidates:Vec<_>=paths.iter().filter(|p|is_epson_08d1(&p.to_string_lossy())).collect();
+            supported=candidates.len();
+            if supported>16 {errors.push("too many supported interfaces".into());}
+            else {
+                for (i,path) in candidates.into_iter().enumerate(){
+                    match supervised(path,true) {
+                        Ok(output)=>{
+                            // The same executable generates this record after successful D4 cleanup.
+                            // Require exactly one record; never include arbitrary worker logs in JSON.
+                            let mut records=output.lines().filter_map(|line|line.strip_prefix("OBSERVATION_JSON="));
+                            match (records.next(),records.next()){
+                                (Some(record),None) if record.starts_with('{') && record.ends_with('}')=>observations.push(record.to_owned()),
+                                _=>{errors.push(format!("device {}: missing or duplicate observation",i+1));break;}
+                            }
+                        }
+                        Err(_)=>{errors.push(format!("device {}: collection failed; run --probe-auto for diagnostics",i+1));break;}
+                    }
+                }
+            }
+        }
+    }
+    println!("{}",inventory::report(&hostname(),timestamp(),"live",detected,supported,&observations,&errors));
+    if errors.is_empty(){Ok(())}else{Err("collection failed; see JSON errors".into())}
+}
 fn main(){
     let mut args=std::env::args_os().skip(1);
     let result=match (args.next(),args.next(),args.next()){
@@ -82,18 +121,26 @@ fn main(){
             std::fs::read(path).map_err(|e|e.to_string()).and_then(|b|st2::parse_st2(&b).map_err(str::to_owned)).map(print_status)
         }
         #[cfg(windows)]
-        (Some(a),Some(path),None) if a=="--probe-epson"=>supervised(&path).map(|r|print!("{r}")),
+        (Some(a),Some(path),None) if a=="--probe-epson"=>supervised(&path,false).map(|r|print!("{r}")),
         #[cfg(windows)]
         (Some(a),None,None) if a=="--list-usb"=>discover(false),
         #[cfg(windows)]
         (Some(a),None,None) if a=="--probe-auto"=>discover(true),
+        (Some(a),Some(path),None) if a=="--parse-st2-json"=>{
+            match std::fs::read(path).map_err(|e|e.to_string()).and_then(|b|st2::parse_st2(&b).map_err(str::to_owned)){
+                Ok(status)=>{println!("{}",inventory::report("",timestamp(),"offline_fixture",0,0,&[inventory::epson_observation(&status)],&[]));Ok(())}
+                Err(e)=>{println!("{}",inventory::report("",timestamp(),"offline_fixture",0,0,&[],&[e.clone()]));Err(e)}
+            }
+        }
         #[cfg(windows)]
-        (Some(a),Some(path),None) if a=="--internal-epson-worker"=>{
+        (Some(a),None,None) if a=="--collect"=>collect_json(),
+        #[cfg(windows)]
+        (Some(a),Some(path),None) if a=="--internal-epson-worker" || a=="--internal-epson-json-worker"=>{
             use usb_printer_collector::{transport::windows,providers::epson::session};
             let r=windows::open_l364(&path).map_err(|e|e.to_string()).and_then(session::collect);
-            match r {Ok(s)=>{println!("D4_EXIT=OK");print_status(s);Ok(())},Err(e)=>{println!("ERROR={e}");Err(e)}}
+            match r {Ok(s)=>{println!("D4_EXIT=OK");if a=="--internal-epson-json-worker"{println!("OBSERVATION_JSON={}",inventory::epson_observation(&s));}else{print_status(s);}Ok(())},Err(e)=>{println!("ERROR={e}");Err(e)}}
         }
-        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --list-usb | --probe-auto | --probe-epson USBPRINT_PATH (Windows, experimental Epson 08D1 profile)");std::process::exit(2);}
+        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --parse-st2-json FILE | --collect | --list-usb | --probe-auto | --probe-epson USBPRINT_PATH (Windows, experimental Epson 08D1 profile)");std::process::exit(2);}
     };
     if let Err(e)=result{eprintln!("{e}");std::process::exit(1);}
 }
