@@ -45,6 +45,26 @@ jobs:
       - name: Exercise Windows discovery without requiring hardware
         if: runner.os == 'Windows'
         run: cargo +${{ matrix.toolchain }} run --release --locked --target ${{ matrix.target }} -- --list-usb
+      - name: Exercise GLPI Deploy launcher on Windows x64
+        if: runner.os == 'Windows' && matrix.toolchain == 'stable' && matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'glpi deploy smoke'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Copy-Item ../deploy/run-managed.cmd $dir
+          $exe = Join-Path $dir 'collector-windows10-11-x64.exe'
+          Copy-Item target/x86_64-pc-windows-msvc/release/usb-printer-collector.exe $exe
+          $discovery = & $exe --list-usb
+          if ($LASTEXITCODE -ne 0) { throw 'Discovery failed' }
+          if ($discovery -notcontains 'USBPRINT_INTERFACES=0') { throw 'Hardware-free smoke test requires no USB printers' }
+          $report = & (Join-Path $dir 'run-managed.cmd')
+          if ($LASTEXITCODE -ne 0) { throw 'Deploy launcher failed' }
+          $json = ($report -join "`n") | ConvertFrom-Json
+          if ($json.collection_mode -ne 'glpi_managed_dry_run' -or $json.status -ne 'ok' -or $json.glpi_export_allowed -ne $false -or $json.printers.Count -ne 0) { throw 'Unexpected managed report' }
+          Remove-Item $exe
+          & (Join-Path $dir 'run-managed.cmd')
+          if ($LASTEXITCODE -ne 2) { throw 'Expected missing EXE failure' }
       - name: Upload diagnostic binary
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
@@ -78,6 +98,16 @@ jobs:
             done
           done
           (cd dist && sha256sum *.exe > SHA256SUMS.txt)
+      - name: Build offline GLPI Deploy bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir deploy-bundle
+          cp dist/*.exe dist/SHA256SUMS.txt deploy-bundle/
+          cp deploy/run-managed.cmd docs/glpi-managed-deploy.md deploy-bundle/
+          (cd deploy-bundle && sha256sum -c SHA256SUMS.txt && zip -q ../dist/glpi-deploy-dry-run.zip *)
+          unzip -t dist/glpi-deploy-dry-run.zip
+          (cd dist && sha256sum glpi-deploy-dry-run.zip > GLPI-DEPLOY-SHA256.txt)
       - name: Publish diagnostic prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,4 +116,4 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' collector/Cargo.toml | head -n 1)
           tag="diagnostic-v${version}-${GITHUB_SHA:0:7}"
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Native USB diagnostic only; no installation or GLPI export. Test on an idle Epson L364."
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "Diagnostic v$version — Windows 7 / 10 / 11 (x86 / x64)" --notes "Windows 7 SP1: collector-windows7-x86.exe (32-bit), collector-windows7-x64.exe (64-bit); experimental legacy compatibility, actual Windows 7 runtime not verified. Windows 10/11: collector-windows10-11-x86.exe (32-bit), collector-windows10-11-x64.exe (64-bit). SHA256SUMS.txt contains file checksums. Native USB diagnostic only; no installation or GLPI export. glpi-deploy-dry-run.zip includes all four executables and the offline Deploy launcher; verify GLPI-DEPLOY-SHA256.txt before importing package files. Test on an idle Epson L364."
