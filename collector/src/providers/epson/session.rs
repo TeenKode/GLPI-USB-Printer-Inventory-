@@ -50,7 +50,8 @@ impl<T: Read + Write> Session<T> {
         let frame=self.frame_with_empty_limit(if op==4 {8} else {3}).map_err(|e|format!("D4 command {op:02X} RX: {e}"))?;
         Ok(d4::control_reply(&frame, op).map_err(|e|format!("D4 command {op:02X}: {e}"))?.to_vec())
     }
-    fn collect(&mut self) -> Result<EpsonStatus, String> {
+    fn collect(&mut self) -> Result<EpsonStatus, String> { self.collect_with_credit(false) }
+    fn collect_with_credit(&mut self, extended:bool) -> Result<EpsonStatus, String> {
         self.send(d4::EJL_INIT).map_err(|e|format!("EJL TX: {e}"))?;
         let ack = self.frame().map_err(|e|format!("EJL ACK RX: {e}"))?;
         d4::control_reply(&ack, 0x45).map_err(|e|format!("EJL ACK: {e}"))?;
@@ -67,7 +68,9 @@ impl<T: Read + Write> Session<T> {
                 if opened.len()!=8 || opened[..2]!=[sid,sid] { return Err("invalid open channel".into()); }
                 if u16::from_be_bytes([opened[2],opened[3]]) < 11 { return Err("MTU too small".into()); }
                 if opened[6..8] == [0,0] {
-                    let credit = self.command(4,&[sid,sid,0,1])?;
+                    // Full credit-request form observed in EWR; retain the L364-tested
+                    // short variant for the first attempt.
+                    let credit = if extended {self.command(4,&[sid,sid,255,255,0,1])?} else {self.command(4,&[sid,sid,0,1])?};
                     if credit.len()!=4 || credit[..2]!=[sid,sid] || credit[2..]==[0,0] {
                         return Err("no send credit".into());
                     }
@@ -96,7 +99,14 @@ fn finish<T>(result: Result<T,String>, cleanup: Result<(),String>) -> Result<T,S
 }
 /// Only call in a supervised worker with an exclusive USB handle.
 pub fn collect<T: Read+Write>(io:T) -> Result<EpsonStatus,String> {
-    Session{io,pending:Vec::new()}.collect()
+    let mut session=Session{io,pending:Vec::new()};
+    let result=session.collect();
+    // Only retry the narrow credit timeout after both cleanup acknowledgments.
+    // Never resend a stateful request on the original open channel.
+    if matches!(&result,Err(e) if e=="D4 command 04 RX: empty USB read (8 consecutive reads)") && session.pending.is_empty() {
+        println!("D4_RETRY=EXTENDED_CREDIT_AFTER_CLEAN_EXIT");
+        session.collect_with_credit(true)
+    } else {result}
 }
 #[cfg(test)]
 mod tests {
@@ -208,6 +218,18 @@ mod tests {
             }
             assert!(session.io.rx.is_empty());
         }
+    }
+    #[test]
+    fn extended_credit_form_changes_only_credit_request(){
+        let (io,expected)=transcript(true);
+        let mut s=Session{io,pending:Vec::new()};
+        assert_eq!(s.collect_with_credit(true).unwrap().paper_slots[2],Some(44962));
+        let short=d4::control_command(4,&[2,2,0,1]).unwrap();
+        let full=d4::control_command(4,&[2,2,255,255,0,1]).unwrap();
+        let pos=expected.windows(short.len()).position(|w|w==short).unwrap();
+        let mut want=expected;
+        want.splice(pos..pos+short.len(),full);
+        assert_eq!(s.io.tx,want);
     }
     #[test]
     fn empty_reads_identify_ejl_stage(){
