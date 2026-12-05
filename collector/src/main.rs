@@ -188,6 +188,7 @@ fn collect_json()->Result<(),String>{
 fn managed_collect_json(preview:bool)->Result<(),String>{
     use usb_printer_collector::transport::{windows,usbprint::is_usbprint_path};
     let mut observations=Vec::new();
+    let mut identities=Vec::new();
     let mut errors=Vec::new();
     let mut detected=0;
     match windows::list_usbprint(){
@@ -204,9 +205,10 @@ fn managed_collect_json(preview:bool)->Result<(),String>{
                         Ok(output)=>{
                             let mut records=output.lines().filter_map(|line|line.strip_prefix("OBSERVATION_JSON="));
                             let skipped=output.lines().filter(|line|*line=="MANAGED_SKIP=IDENTITY_ONLY").count();
-                            match (records.next(),records.next(),skipped){
-                                (Some(record),None,0) if record.starts_with('{')&&record.ends_with('}')=>observations.push(record.to_owned()),
-                                (None,None,1)=>{},
+                            let mut ids=output.lines().filter_map(|line|line.strip_prefix("IDENTITY_JSON="));
+                            match (records.next(),records.next(),skipped,ids.next(),ids.next()){
+                                (Some(record),None,0,None,None) if record.starts_with('{')&&record.ends_with('}')=>observations.push(record.to_owned()),
+                                (None,None,1,Some(id),None) if id.starts_with('{')&&id.ends_with('}')=>identities.push(id.to_owned()),
                                 _=>{errors.push(format!("device {}: invalid worker result",i+1));break;}
                             }
                         }
@@ -219,7 +221,7 @@ fn managed_collect_json(preview:bool)->Result<(),String>{
             }
         }
     }
-    println!("{}",inventory::report(&hostname(),timestamp(),if preview{"glpi_native_preview"}else{"glpi_managed_dry_run"},detected,observations.len(),&observations,&errors));
+    println!("{}",inventory::managed_report(&hostname(),timestamp(),if preview{"glpi_native_preview"}else{"glpi_managed_dry_run"},detected,&observations,&identities,&errors));
     if errors.is_empty(){Ok(())}else{Err("managed collection failed; see JSON errors".into())}
 }
 fn main(){
