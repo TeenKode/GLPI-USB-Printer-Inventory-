@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.3 diagnostic
+## Current status — 0.0.4 diagnostic
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -24,3 +24,5 @@ References: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/bidis
 ### Deployment target
 
 Native self-contained Windows x86/x64 executable, no external runtimes, additional drivers or services. Deploy via GLPI Inventory Deploy; scheduled task under SYSTEM with install/update/uninstall and version detection. Windows 7 compatibility is a test target, not verified. Fail closed on busy devices and ambiguous mapping. Never send raw commands to the print spooler. USB I/O must have deadlines and cancellation before protocol reads are enabled.
+
+Physical v0.0.3 result: one USBPRINT interface on MI_01, no active print jobs, exclusive read/write open succeeded. v0.0.4 adds experimental EJL/D4 Init, EPSON-CTRL service lookup, D4 Exit and a 25-second process watchdog. No hardware counter reads yet. Test on idle printer only; validate normal printing after diagnostic. Source protocol references: https://github.com/abrasive/epson-reversing/blob/master/dirty4.py and https://github.com/RxNaison/Epson-Waste-Reset/issues/55 .
