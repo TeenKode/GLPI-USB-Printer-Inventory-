@@ -221,6 +221,18 @@ fn read_identity(io:&UsbPrint)->io::Result<Vec<u8>> {
     }
     if done as usize>buffer.len(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid IEEE1284 byte count"));}
     buffer.truncate(done as usize);
+    if buffer.len()>=2 {
+        let prefix=[buffer[0],buffer[1]];
+        let payload_len=buffer[2..].iter().position(|&b|b==0).unwrap_or(buffer.len()-2);
+        println!("IEEE1284_BYTES={} PREFIX={:02X}{:02X} LENGTH_BE={} LENGTH_LE={} PAYLOAD_BYTES={}",
+            buffer.len(),prefix[0],prefix[1],u16::from_be_bytes(prefix),u16::from_le_bytes(prefix),payload_len);
+        if super::usbprint::parse_printer_identity(&buffer).is_err(){
+            let hex=buffer.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("");
+            println!("IEEE1284_RAW_HEX={hex}");
+        }
+    } else {
+        println!("IEEE1284_BYTES={}",buffer.len());
+    }
     Ok(buffer)
 }
 pub fn identify_epson(path:&OsStr)->io::Result<()> {
