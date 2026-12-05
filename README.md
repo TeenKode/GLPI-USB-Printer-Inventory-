@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.16 USB trace diagnostic
+## Current status — 0.0.17 D4 prefix replay diagnostic
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -64,3 +64,7 @@ v0.0.15 CI and prerelease publication succeeded (run 47495242204, tag diagnostic
 ### Physical Windows 11 diagnostic (0.0.16)
 
 v0.0.15 launcher v2 passed checksum, version and USB enumeration on Windows 11 x64 with one matching Epson L364. Native exchange failed with an unlocalized empty USB read; physical counter collection is not accepted yet. v0.0.16 uses explicit synchronous CreateFileW/ReadFile/WriteFile with the same flags as the successful C# prototype, RAII handle ownership, bounded raw TX/RX logging, stage-specific errors, and up to three consecutive zero-length read attempts without retransmitting commands. Parent drains worker output concurrently. Test case checks EJL empty-read failure without additional sends. New prerelease uses OS/bitness filenames. Do not deploy or export to GLPI until hardware acceptance. If prior exchange interrupted, verify normal printing before retrying. No EEPROM writes.
+
+### D4 incomplete-prefix replay (0.0.17)
+
+v0.0.16 CI and diagnostic publication passed (run 47495989037). Physical Windows 11 x64 test confirmed exclusive native USB opening and EJL ACK. The D4 Init response arrived as two reads: 00-00-00-09-01-00-80-00, followed by 00-00-00-09-01-00-80-00-10. The previous stream parser incorrectly concatenated them, interpreting the first byte of the replay as revision and leaving stale bytes before the Exit acknowledgement. v0.0.17 recognizes an incomplete frame with a header when a subsequent read starts with the identical prefix and contains the complete declared frame. It replaces the prefix, logs D4_RX_PREFIX_REPLAY, and preserves normal fragmentation/coalescing. The regression test preserves read boundaries and verifies both replay and ordinary continuation through complete ST2 collection and cleanup without additional writes. Physical native ST2 collection remains pending; counter semantics and GLPI export remain disabled. Do not attempt a new probe until normal printer operation is confirmed after an interrupted session.
