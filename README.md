@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.9 diagnostic
+## Current status — 0.0.10 diagnostic
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -34,3 +34,5 @@ Physical v0.0.5 acceptance: full D4 OpenChannel, credit, ST2 read, CloseChannel 
 Physical v0.0.6 ST2 baseline repeated unchanged. Physical v0.0.7 EEPROM read at 0x0018 succeeded, returned 0x9C and clean channel/exit. v0.0.8 experimentally scans 512 addresses in L364 profile, read-only, verifies echoed address for each response, limits duration and emits candidate numeric matches only. No actual counter semantics have been confirmed by this scan yet. Sources: https://github.com/0TvvT0/epson-waste-ink-reset/blob/main/vendor/reinkpy/epson.toml and https://github.com/abrasive/epson-reversing/blob/master/dirty4.py .
 
 Physical v0.0.8: all 512 EEPROM reads verified, clean exit. Exact LE matches: 0x0198=525 (ST2 slot 6), 0x019C=21429 (slot 3), 0x01A4=310 (slot 4); no exact match for slot 2 (44962). v0.0.9 reads only 0x0190–0x01AF to inspect nearby fields including 0x01A0. Independent L380 research also identifies 0x019C/0x01A0/0x01A4 as ST2-correlated fields, but model and semantic differences remain possible: https://github.com/DonobanR/epson-l380-waste-reset/blob/main/docs/eeprom-map.md . No counter labels or GLPI writes are accepted yet.
+
+Physical v0.0.9: targeted 32-byte read succeeded, clean exit. EEPROM LE32: 0190=0, 0194=0, 0198=525, 019C=21429, 01A0=44437, 01A4=310, 01A8=256, 01AC=0. Observed ST2 slot 2 equals EEPROM 01A0 + 0198 (44962); this relationship is a hypothesis until repeated with changed counters. Epson ET-4500 programming manual §7.11 documents the first five ST2 paper-count fields as sheets, faces, color faces, monochrome faces, blank faces; L364 extended 32-byte layout is not independently documented. v0.0.10 shows these provisional labels and candidate sums 66391 (nonblank faces) and 66701 (all faces), never exports to GLPI. Further controlled or naturally observed print increments and/or driver counter comparison needed before acceptance. Source: https://www.manualslib.com/manual/1600069/Epson-Et-4500.html . Production should prefer one ST2 read over full EEPROM scans.
