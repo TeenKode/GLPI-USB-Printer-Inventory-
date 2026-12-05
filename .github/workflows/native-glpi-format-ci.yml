@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - 'experiments/native-glpi/**'
+      - 'collector/**'
       - '.github/workflows/native-glpi-format-ci.yml'
   pull_request:
     paths:
       - 'experiments/native-glpi/**'
+      - 'collector/**'
       - '.github/workflows/native-glpi-format-ci.yml'
 permissions:
   contents: read
@@ -28,3 +30,5 @@ jobs:
               jsonschema.validate(json.loads(path.read_text()), schema)
               print(path, 'VALID')
           PY
+      - run: cargo build --release --locked --manifest-path collector/Cargo.toml
+      - run: python collector/tests/check_inventory_json.py collector/target/release/usb-printer-collector /tmp/glpi-schema.json
