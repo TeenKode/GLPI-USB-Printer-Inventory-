@@ -104,7 +104,12 @@ fn collect_json()->Result<(),String>{
                                 _=>{errors.push(format!("device {}: missing or duplicate observation",i+1));break;}
                             }
                         }
-                        Err(_)=>{errors.push(format!("device {}: collection failed; run --probe-auto for diagnostics",i+1));break;}
+                        Err(e)=>{
+                            // Keep stage-specific errors, not USB paths, raw frames or serials.
+                            let detail=e.lines().filter_map(|line|line.strip_prefix("ERROR=")).last().unwrap_or_else(||if e.contains("watchdog timeout"){"watchdog timeout; check normal printing"}else{"worker failed without a stage error"});
+                            let detail:String=detail.chars().take(512).collect();
+                            errors.push(format!("device {}: {}",i+1,detail));break;
+                        }
                     }
                 }
             }
