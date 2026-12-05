@@ -4,7 +4,7 @@ use std::{ffi::OsStr,fs::File,io::{self,Read,Write}};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::ffi::OsString;
-use super::usbprint::{is_epson_08d1, is_epson_usbprint, epson_d4_identity, split_multisz};
+use super::usbprint::{is_epson_08d1, is_epson_usbprint, epson_d4_identity, parse_epson_identity, split_multisz};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
@@ -103,7 +103,7 @@ impl Write for UsbPrint {
     }
     fn flush(&mut self)->io::Result<()> {Ok(())}
 }
-pub fn open_epson(path:&OsStr)->io::Result<UsbPrint>{
+fn open_epson_handle(path:&OsStr)->io::Result<UsbPrint>{
     let requested=path.to_string_lossy();
     if !is_epson_usbprint(&requested) || path.encode_wide().any(|c|c==0) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput,"unsupported USBPRINT device path"));
@@ -118,18 +118,33 @@ pub fn open_epson(path:&OsStr)->io::Result<UsbPrint>{
     if h as isize == -1 {return Err(io::Error::last_os_error());}
     let handle=unsafe{File::from_raw_handle(h)};
     println!("OPEN=OK API=CreateFileW/ReadFile/WriteFile");
-    if !is_epson_08d1(&requested) {
-        // Unknown hardware may only be probed after an explicit request and
-        // a successful read-only device identity/capability check.
-        let mut buffer=[0u8;4094];
-        let mut done=0u32;
-        let ok=unsafe{DeviceIoControl(handle.as_raw_handle(),0x220034,null_mut(),0,buffer.as_mut_ptr(),buffer.len() as u32,&mut done,null_mut())};
-        if ok==0 {return Err(io::Error::new(io::ErrorKind::Other,format!("IEEE1284 identity query: {}",io::Error::last_os_error())));}
-        if done as usize>buffer.len(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid IEEE1284 byte count"));}
-        let identity=epson_d4_identity(&buffer[..done as usize]).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
-        println!("IEEE1284_ID={identity}");
-    }
     Ok(UsbPrint{handle,trace_left:32})
+}
+fn read_identity(io:&UsbPrint)->io::Result<Vec<u8>> {
+    // Microsoft documents a 4094 byte limit for certain USBPRINT devices.
+    let mut buffer=vec![0u8;4094];
+    let mut done=0u32;
+    let ok=unsafe{DeviceIoControl(io.handle.as_raw_handle(),0x220034,null_mut(),0,buffer.as_mut_ptr(),buffer.len() as u32,&mut done,null_mut())};
+    if ok==0 {return Err(io::Error::new(io::ErrorKind::Other,format!("IEEE1284 identity query: {}",io::Error::last_os_error())));}
+    if done as usize>buffer.len(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid IEEE1284 byte count"));}
+    buffer.truncate(done as usize);
+    Ok(buffer)
+}
+pub fn identify_epson(path:&OsStr)->io::Result<()> {
+    let io=open_epson_handle(path)?;
+    let raw=read_identity(&io)?;
+    let id=parse_epson_identity(&raw).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
+    println!("MODEL={}\nCOMMAND_SET={}\nPROTOCOL={}",id.model,id.commands,id.protocol());
+    Ok(())
+}
+pub fn open_epson(path:&OsStr)->io::Result<UsbPrint>{
+    let io=open_epson_handle(path)?;
+    if !is_epson_08d1(&path.to_string_lossy()) {
+        let raw=read_identity(&io)?;
+        let id=epson_d4_identity(&raw).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
+        println!("MODEL={}\nCOMMAND_SET={}\nPROTOCOL={}",id.model,id.commands,id.protocol());
+    }
+    Ok(io)
 }
 
 #[cfg(test)]
