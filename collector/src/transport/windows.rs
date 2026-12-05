@@ -92,13 +92,18 @@ pub struct UsbPrint { handle:File, trace_left:u8, overlapped:bool }
 // If the driver cannot cancel, the existing worker watchdog is the last resort.
 fn async_io(handle:*mut c_void, timeout:u32, read:bool,
     start:impl FnOnce(*mut c_void,*mut u32,*mut c_void)->i32)->io::Result<u32> {
-    let event=Event(unsafe{CreateEventW(null_mut(),1,0,std::ptr::null())});
-    if event.0.is_null(){return Err(io::Error::last_os_error());}
+    let raw_event=unsafe{CreateEventW(null_mut(),1,0,std::ptr::null())};
+    if raw_event.is_null(){return Err(io::Error::last_os_error());}
+    let event=Event(raw_event);
     let mut ov=Overlapped{internal:0,internal_high:0,offset:0,offset_high:0,event:event.0};
     let mut done=0u32;
     // Non-null byte count also accommodates Windows 7 ReadFile.
     let ok=start(handle,&mut done,(&mut ov as *mut Overlapped).cast());
-    if ok!=0 {return Ok(done);}
+    if ok!=0 {
+        // Query the kernel completion count even for immediate success.
+        if unsafe{GetOverlappedResult(handle,&mut ov,&mut done,1)}!=0{return Ok(done);}
+        return Err(io::Error::last_os_error());
+    }
     let err=io::Error::last_os_error();
     if err.raw_os_error()!=Some(997){return Err(err);}
     let wait=unsafe{WaitForSingleObject(event.0,timeout)};
@@ -214,6 +219,24 @@ pub fn open_epson_overlapped(path:&OsStr)->io::Result<UsbPrint>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overlapped_io_file_smoke(){
+        use std::os::windows::fs::OpenOptionsExt;
+        let path=std::env::temp_dir().join(format!("usb-printer-overlapped-{}-{}.tmp",
+            std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let file=std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+            .custom_flags(0x40000000).open(&path).unwrap();
+        let handle=file.as_raw_handle();
+        let bytes=b"test";
+        let written=async_io(handle,1500,false,|h,d,o|unsafe{WriteFile(h,bytes.as_ptr(),bytes.len() as u32,d,o)});
+        let mut buf=[0u8;4];
+        let read=async_io(handle,1500,true,|h,d,o|unsafe{ReadFile(h,buf.as_mut_ptr(),buf.len() as u32,d,o)});
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(written.unwrap(),4);
+        assert_eq!(read.unwrap(),4);
+        assert_eq!(&buf,bytes);
+    }
     #[test]
     fn overlapped_abi_layout(){
         let size=std::mem::size_of::<usize>();
