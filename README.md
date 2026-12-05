@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.12 Rust foundation
+## Current status — 0.0.13 native USB diagnostic
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -44,3 +44,7 @@ Physical v0.0.10: ST2 collection repeated successfully, same values and clean ex
 The active collector is now a dependency-free Rust 2021 crate. ST2 parsing and regression cases have been ported; D4 framing and control replies have pure unit tests based on the physical trace. The CLI only supports --version and offline --parse-st2 FILE. It does not yet perform USB I/O or transmit to GLPI. The C++ implementation remains historical reference only; its CI passed at a35b8d5. Active CI now builds/tests stable Rust on Linux and Windows x86/x64, plus Rust 1.77.2 on Windows x86/x64 as a provisional legacy compatibility profile. Static MSVC CRT is requested. Rust 1.78 changed standard Windows targets to Windows 10; 1.77.2 is a transitional legacy compiler, not a maintained security branch. Actual Windows 7 SP1 tests, import audits and evaluation of modern Tier 3 win7 targets are required before claiming Windows 7 support. See https://blog.rust-lang.org/2024/02/26/Windows-7/ and https://doc.rust-lang.org/rustc/platform-support/win7-windows-msvc.html. Do not deploy the parser-only binary. Next: bounded native USB transport, provider discovery, hardware validation, GLPI plugin, versioned Deploy packages.
 
 Build from collector/: `cargo test --locked`, `cargo build --release --locked`.
+
+### Native USB diagnostic (0.0.13)
+
+Rust CI for v0.0.12 passed all five jobs (run 47494358110). v0.0.13 ports the read-only Epson D4 ST2 exchange, fragmented-read framing, cleanup and regression trace. Windows uses the existing USBPRINT interface with exclusive read/write access; local print queues must be empty. Use `usb-printer-collector.exe --probe-epson '<USBPRINT path from v0.0.3>'` on an idle L364 only. No auto-discovery yet. The public command supervises a child process with a 25-second watchdog; the internal worker is not a supported CLI. If interrupted, verify normal printing. No EEPROM or print configuration writes. Raw ST2 slots are reported; semantic verification and GLPI export remain disabled. CI uploads diagnostic binaries, not production deployment packages. Actual native hardware test and Windows 7 runtime validation are pending. Next: automatic discovery, confirmed counter semantics, GLPI ingestion and Deploy integration.
