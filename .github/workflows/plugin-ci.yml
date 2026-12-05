@@ -26,3 +26,5 @@ jobs:
       - run: php plugin/tests/validator.php
 
       - run: php plugin/tests/preview_match.php
+
+      - run: php plugin/tests/deploy_inspector.php
