@@ -1,0 +1,22 @@
+# GLPI USB Printer Inventory
+
+Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
+
+## Current status — 0.0.2 diagnostic
+
+USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Hardware counters not yet verified. No GLPI writes are implemented.
+
+## Roadmap
+
+1. Verify Bidi schema on L364; if counters are unavailable, evaluate read-only Epson D4 via native Windows USBPRINT, without replacing drivers.
+2. Verify hardware counter semantics against the printer's own report, including printing/copying where possible. Distinguish fed sheets from impressions and use null for unavailable fields.
+3. Define a vendor-neutral provider interface and normalized inventory format; implement Epson, then Brother, then additional vendors. Target Windows 7/10/11 x86/x64; validate separately.
+4. Build a self-contained collector with bounded timeouts, idle checks, diagnostics and no device configuration or reset operations.
+5. Integrate with GLPI 12 using supported inventory/model interfaces; verify identity matching, counter units, daily history and duplicate prevention before writing PrinterLog data.
+6. Add tests and deployment via MeshCentral/GPO/GLPI Agent Deploy.
+
+## Diagnostics
+
+Run `scripts/Epson-USB-Probe.ps1` in Windows PowerShell. For MeshCentral paste the script as a single statement block, accumulating output before printing. No additional packages required for this probe. No print jobs or EEPROM writes. Do not infer counters from queue statistics. Do not claim support before physical verification.
+
+References: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/bidispl/nf-bidispl-ibidispl2-binddevice ; https://docs.rs/crate/winapi/latest/source/src/um/winspool.rs ; https://github.com/Ircama/epson_print_conf
