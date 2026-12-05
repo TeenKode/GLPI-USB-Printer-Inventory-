@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.6 diagnostic
+## Current status — 0.0.8 diagnostic
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -30,3 +30,5 @@ Physical v0.0.3 result: one USBPRINT interface on MI_01, no active print jobs, e
 Physical v0.0.4 result: EJL acknowledgement, D4 Init, GetSocketID (02 with echoed EPSON-CTRL name), and Exit succeeded. Probe rejected valid extended socket reply. v0.0.5 accepts it and attempts OpenChannel, credit negotiation, read-only st status query, raw ST2 TLV decoding, CloseChannel and Exit. Paper count field 0x36 is not interpreted as a validated lifetime counter. No physical v0.0.5 verification yet.
 
 Physical v0.0.5 acceptance: full D4 OpenChannel, credit, ST2 read, CloseChannel and Exit successful, exit code 0. ST2 includes paper-count tag 0x36 (32 bytes), serial tag 0x40, ink tag 0x0f. v0.0.6 displays eight candidate little-endian uint32 slots; all-ones treated as unavailable. Baseline slots: unavailable, unavailable, 44962, 21429, 310, unavailable, 525, 0. Semantics and units require controlled printing/copying and comparison with vendor driver counters; no GLPI writes until verified. Avoid publishing unique serial number or machine name in fixtures.
+
+Physical v0.0.6 ST2 baseline repeated unchanged. Physical v0.0.7 EEPROM read at 0x0018 succeeded, returned 0x9C and clean channel/exit. v0.0.8 experimentally scans 512 addresses in L364 profile, read-only, verifies echoed address for each response, limits duration and emits candidate numeric matches only. No actual counter semantics have been confirmed by this scan yet. Sources: https://github.com/0TvvT0/epson-waste-ink-reset/blob/main/vendor/reinkpy/epson.toml and https://github.com/abrasive/epson-reversing/blob/master/dirty4.py .
