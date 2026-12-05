@@ -61,10 +61,18 @@ pub fn parse_printer_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str
     if raw.len()<3 {return Err("short IEEE1284 identity");}
     let payload=&raw[2..];
     let end=payload.iter().position(|&b|b==0).unwrap_or(payload.len());
-    // IEEE1284 counts the length prefix itself; allow an optional trailing NUL.
-    let declared=usize::from(u16::from_be_bytes([raw[0],raw[1]]));
-    if declared!=end+2 {return Err("IEEE1284 length mismatch");}
+    // USB class specification uses big endian and includes the prefix.
+    // The Windows IOCTL documents the returned length and a NUL, but does
+    // not specify byte order or inclusion of the prefix/terminator.
+    // Accept bounded alternate conventions only when the entire ID fits.
     if payload[end..].iter().any(|&b|b!=0){return Err("unexpected IEEE1284 tail");}
+    let terminator=usize::from(end<payload.len());
+    let lengths=[end,end+2,end+terminator,end+2+terminator];
+    let be=usize::from(u16::from_be_bytes([raw[0],raw[1]]));
+    let le=usize::from(u16::from_le_bytes([raw[0],raw[1]]));
+    if !lengths.contains(&be) && !lengths.contains(&le) {
+        return Err("IEEE1284 length mismatch");
+    }
     let id=std::str::from_utf8(&payload[..end]).map_err(|_|"invalid IEEE1284 identity")?.trim();
     if !id.bytes().all(|b|(32..=126).contains(&b)) {return Err("non-printable IEEE1284 identity");}
     if !id.ends_with(';'){return Err("incomplete IEEE1284 identity");}
@@ -154,8 +162,30 @@ mod tests {
             assert!(parse_epson_identity(&packet(bad)).is_err());
         }
         let mut raw=packet("MFG:EPSON;MDL:L3250;CMD:BDC,D4;");
-        raw[1]+=1;
+        raw[1]+=7;
         assert!(parse_epson_identity(&raw).is_err());
+    }
+    #[test]
+    fn windows_identity_length_conventions(){
+        let id=b"MFG:EPSON;MDL:L364;CMD:BDC,D4;";
+        for nul in [false,true]{
+            for include_prefix in [false,true]{
+                for include_nul in [false,true]{
+                    if include_nul&&!nul{continue;}
+                    let len=(id.len()+if include_prefix{2}else{0}+usize::from(include_nul)) as u16;
+                    for le in [false,true]{
+                        let mut raw=if le{len.to_le_bytes()}else{len.to_be_bytes()}.to_vec();
+                        raw.extend_from_slice(id);
+                        if nul{raw.push(0);}
+                        assert_eq!(epson_d4_identity(&raw).unwrap().model,"L364");
+                        let mut bad=raw.clone();bad[0]=0xff;bad[1]=0xff;
+                        assert!(parse_printer_identity(&bad).is_err());
+                        let mut bad=raw.clone();bad.extend_from_slice(b"\0X");
+                        assert!(parse_printer_identity(&bad).is_err());
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn generic_printer_and_additional_interface_paths(){
