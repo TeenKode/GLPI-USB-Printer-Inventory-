@@ -83,3 +83,17 @@ Prior reference: docs/printer-protocol-research.md. Keep Windows 7 SP1/10/11 x86
 ### Epson L364 physical test — diagnostic 0.0.25
 
 Operator supplied a successful Windows 11 x64 OVERLAPPED trace for VID 04b8/PID 08d1/MI 01. D4 init, EPSON-CTRL open, credit request/grant, ST2 receive, channel close and D4 exit all succeeded; attempted 1, errors 0, exit 0. Candidate color 44962, mono 21429, sum 66391; additional slots 310, 525, 0. Actual serial and host identifiers are omitted. Transport gate passed on this device, but physical counter semantics, post-test printing, controlled deltas and GLPI export remain unverified. Separate IEEE1284 identity test on 0.0.25 failed on length mismatch; 0.0.26 adds bounded length conventions and diagnostic bytes; CI 47508666884 passed, hardware retest pending. Do not mark whole-model support complete.
+
+
+### L364 controlled print deltas — 2026-12-05
+
+Operator tested diagnostic 0.0.25, same physical USB device, Windows 11 x64. Successful readback after each operation:
+
+| Operation | ST2 slot 2 | ST2 slot 3 | Sum | Slot 4 | Slot 6 | Slot 7 |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline | 44962 | 21429 | 66391 | 310 | 525 | 0 |
+| One scan | 44962 | 21429 | 66391 | 310 | 525 | 0 |
+| One page black text | 44962 | 21430 | 66392 | 310 | 525 | 0 |
+| One page colored text | 44963 | 21430 | 66393 | 310 | 525 | 0 |
+
+The controlled deltas establish slot 2 as responsive to color printing and slot 3 to monochrome printing on this device. The sum tracks the tested printed impressions, not necessarily absolute lifetime page count, all copy operations, physical sheets, or every engine impression. Copy and scan counters and additional ST2 slots remain unverified; operator explicitly deferred further tests. Prioritize a restricted pilot using confirmed print deltas; do not emit unknown metrics as zero. Keep export disabled until native GLPI association, metric mapping, missing-field behavior and a real-device pilot are verified. Do not generalize L364 findings to other models or all 08D1 devices. No host or serial identifiers included.
