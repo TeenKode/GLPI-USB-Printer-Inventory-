@@ -11,6 +11,7 @@ impl<T: Read + Write> Session<T> {
         Ok(())
     }
     fn frame(&mut self) -> Result<Vec<u8>, String> {
+        let mut empty=0;
         loop {
             if self.pending.len() >= 6 {
                 let n = usize::from(u16::from_be_bytes([self.pending[2], self.pending[3]]));
@@ -19,18 +20,25 @@ impl<T: Read + Write> Session<T> {
             }
             let mut bytes = [0; 4096];
             let n = self.io.read(&mut bytes).map_err(|e| e.to_string())?;
-            if n == 0 { return Err("empty USB read".into()); }
+            if n == 0 {
+                empty+=1;
+                if empty>=3 {return Err("empty USB read (3 consecutive reads)".into());}
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            }
+            empty=0;
             self.pending.extend_from_slice(&bytes[..n]);
         }
     }
     fn command(&mut self, op: u8, args: &[u8]) -> Result<Vec<u8>, String> {
-        self.send(&d4::control_command(op, args)?)?;
-        Ok(d4::control_reply(&self.frame()?, op)?.to_vec())
+        self.send(&d4::control_command(op, args)?).map_err(|e|format!("D4 command {op:02X} TX: {e}"))?;
+        let frame=self.frame().map_err(|e|format!("D4 command {op:02X} RX: {e}"))?;
+        Ok(d4::control_reply(&frame, op).map_err(|e|format!("D4 command {op:02X}: {e}"))?.to_vec())
     }
     fn collect(&mut self) -> Result<EpsonStatus, String> {
-        self.send(d4::EJL_INIT)?;
-        let ack = self.frame()?;
-        d4::control_reply(&ack, 0x45)?;
+        self.send(d4::EJL_INIT).map_err(|e|format!("EJL TX: {e}"))?;
+        let ack = self.frame().map_err(|e|format!("EJL ACK RX: {e}"))?;
+        d4::control_reply(&ack, 0x45).map_err(|e|format!("EJL ACK: {e}"))?;
         // Exit even if later commands or ST2 parsing fail.
         let result = (|| {
             if self.command(0, &[0x10])? != [0x10] { return Err("unexpected D4 revision".into()); }
@@ -51,7 +59,7 @@ impl<T: Read + Write> Session<T> {
                 }
                 self.send(&d4::encode(sid,sid,0,2,b"st\x01\0\x01")?)?;
                 if self.command(3,&[sid,sid,0,1])? != [sid,sid] { return Err("bad credit acknowledgment".into()); }
-                let response = self.frame()?;
+                let response = self.frame().map_err(|e|format!("ST2 RX: {e}"))?;
                 let frame = d4::decode(&response)?;
                 if frame.source!=sid || frame.destination!=sid { return Err("wrong data channel".into()); }
                 parse_st2(frame.payload).map_err(str::to_owned)
@@ -109,6 +117,14 @@ mod tests {
             expected.extend(d4::control_command(op,args).unwrap());
         }
         (Trace{rx:Cursor::new(rx),tx:Vec::new()},expected)
+    }
+    #[test]
+    fn empty_reads_identify_ejl_stage(){
+        let io=Trace{rx:Cursor::new(vec![]),tx:Vec::new()};
+        let mut s=Session{io,pending:Vec::new()};
+        let error=s.collect().unwrap_err();
+        assert!(error.contains("EJL ACK RX: empty USB read"));
+        assert_eq!(s.io.tx,d4::EJL_INIT);
     }
     #[test]
     fn l364_trace_and_cleanup(){
