@@ -296,6 +296,84 @@ pub fn probe_vendor(path:&OsStr)->Result<(),String>{
     Ok(())
 }
 
+// HP EWS on an already installed WinUSB interface. Never replace the driver's
+// binding. Only the known EWS class/subclass/protocol ff/02/10 is authorized.
+const WINUSB:Guid=Guid{a:0xdee0c8d9,b:0xba4e,c:0x46c5,d:[0x9a,0x2a,0x7d,0x35,0x9e,0x80,0xb4,0xeb]};
+const WINUSB_SUFFIX:&str="#{dee0c8d9-ba4e-46c5-9a2a-7d359e80b4eb}";
+#[repr(C)]
+struct PipeInfo{kind:u32,id:u8,max_packet:u16,interval:u8}
+#[link(name="winusb")]
+extern "system"{
+    fn WinUsb_Initialize(file:*mut c_void,iface:*mut *mut c_void)->i32;
+    fn WinUsb_Free(iface:*mut c_void)->i32;
+    fn WinUsb_QueryInterfaceSettings(iface:*mut c_void,alt:u8,desc:*mut u8)->i32;
+    fn WinUsb_QueryPipe(iface:*mut c_void,alt:u8,index:u8,info:*mut PipeInfo)->i32;
+    fn WinUsb_SetPipePolicy(iface:*mut c_void,pipe:u8,policy:u32,length:u32,value:*mut c_void)->i32;
+    fn WinUsb_WritePipe(iface:*mut c_void,pipe:u8,buffer:*const u8,length:u32,done:*mut u32,overlapped:*mut c_void)->i32;
+    fn WinUsb_ReadPipe(iface:*mut c_void,pipe:u8,buffer:*mut u8,length:u32,done:*mut u32,overlapped:*mut c_void)->i32;
+}
+struct WinUsbInterface(*mut c_void);
+impl Drop for WinUsbInterface{fn drop(&mut self){unsafe{WinUsb_Free(self.0);}}}
+fn is_hp_winusb(path:&OsStr)->bool{
+    let p=path.to_string_lossy().to_ascii_lowercase();
+    p.starts_with(r"\\?\usb#vid_03f0&pid_")&&super::usbprint::is_epson_interface(&p.replacen("vid_03f0&","vid_04b8&",1),WINUSB_SUFFIX)
+}
+pub fn list_hp_winusb()->io::Result<Vec<OsString>>{
+    Ok(list_interfaces(&WINUSB)?.into_iter().filter(|p|is_hp_winusb(p)).collect())
+}
+pub fn probe_hp_ews(path:&OsStr)->Result<(),String>{
+    use crate::providers::ledm;
+    if !is_hp_winusb(path){return Err("not a recognized HP WinUSB interface path".into());}
+    let actual=list_hp_winusb().map_err(|e|e.to_string())?.into_iter().find(|p|p.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy())).ok_or("HP WinUSB interface is not present")?;
+    require_idle().map_err(|e|e.to_string())?;
+    let wide:Vec<u16>=actual.encode_wide().chain(std::iter::once(0)).collect();
+    let h=unsafe{CreateFileW(wide.as_ptr(),0xc0000000,0,null_mut(),3,0x40000000,null_mut())};
+    if h as isize == -1{return Err(io::Error::last_os_error().to_string());}
+    let _file=unsafe{File::from_raw_handle(h)};
+    let mut raw=null_mut();
+    if unsafe{WinUsb_Initialize(h,&mut raw)}==0{return Err(format!("WinUSB init: {}",io::Error::last_os_error()));}
+    let iface=WinUsbInterface(raw);
+    let mut desc=[0u8;9];
+    if unsafe{WinUsb_QueryInterfaceSettings(iface.0,0,desc.as_mut_ptr())}==0{return Err(io::Error::last_os_error().to_string());}
+    if desc[0]!=9||desc[1]!=4||desc[3]!=0||desc[5..8]!=[0xff,2,0x10]||desc[4]!=2{
+        return Err("not an HP EWS ff/02/10 two-endpoint interface; no request sent".into());
+    }
+    let(mut input,mut output)=(None,None);
+    for index in 0..desc[4]{
+        let mut pipe=PipeInfo{kind:0,id:0,max_packet:0,interval:0};
+        if unsafe{WinUsb_QueryPipe(iface.0,0,index,&mut pipe)}==0{return Err(io::Error::last_os_error().to_string());}
+        if pipe.kind!=2||pipe.max_packet==0||4096%usize::from(pipe.max_packet)!=0{return Err("unsupported EWS pipe".into());}
+        let slot=if pipe.id&0x80!=0{&mut input}else{&mut output};
+        if slot.replace(pipe.id).is_some(){return Err("duplicate EWS pipe direction".into());}
+    }
+    let input=input.ok_or("no EWS bulk IN")?;let output=output.ok_or("no EWS bulk OUT")?;
+    for pipe in [input,output]{
+        let mut timeout=1500u32;
+        if unsafe{WinUsb_SetPipePolicy(iface.0,pipe,3,4,(&mut timeout as *mut u32).cast())}==0{return Err(io::Error::last_os_error().to_string());}
+    }
+    require_idle().map_err(|e|e.to_string())?;
+    println!("TRANSPORT=HP_EWS_WINUSB\nUSB_CLASS=FF/02/10");
+    let mut done=0;
+    if unsafe{WinUsb_WritePipe(iface.0,output,ledm::GET_USAGE.as_ptr(),ledm::GET_USAGE.len() as u32,&mut done,null_mut())}==0{
+        return Err(format!("EWS GET: {}",io::Error::last_os_error()));
+    }
+    if done as usize!=ledm::GET_USAGE.len(){return Err("short EWS request; no retry".into());}
+    let mut response=Vec::new();
+    for _ in 0..70 {
+        let mut buf=[0u8;4096];let mut n=0u32;
+        if unsafe{WinUsb_ReadPipe(iface.0,input,buf.as_mut_ptr(),buf.len() as u32,&mut n,null_mut())}==0{return Err(format!("EWS RX: {}",io::Error::last_os_error()));}
+        if n==0||n as usize>buf.len()||response.len()+n as usize>280000{return Err("invalid or empty EWS reply".into());}
+        response.extend_from_slice(&buf[..n as usize]);
+        if let Some(body)=ledm::http_body(&response)?{
+            let xml=std::str::from_utf8(&body).map_err(|_|"non-UTF8 LEDM response")?;
+            let usage=ledm::parse_usage(xml)?;
+            println!("LEDM_CANDIDATES={usage:?}\nSEMANTICS_VERIFIED=false\nGLPI_EXPORT=DISABLED");
+            return Ok(());
+        }
+    }
+    Err("incomplete EWS response".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
