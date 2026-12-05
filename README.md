@@ -2,7 +2,7 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.5 diagnostic
+## Current status — 0.0.6 diagnostic
 
 USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
@@ -28,3 +28,5 @@ Native self-contained Windows x86/x64 executable, no external runtimes, addition
 Physical v0.0.3 result: one USBPRINT interface on MI_01, no active print jobs, exclusive read/write open succeeded. v0.0.4 adds experimental EJL/D4 Init, EPSON-CTRL service lookup, D4 Exit and a 25-second process watchdog. No hardware counter reads yet. Test on idle printer only; validate normal printing after diagnostic. Source protocol references: https://github.com/abrasive/epson-reversing/blob/master/dirty4.py and https://github.com/RxNaison/Epson-Waste-Reset/issues/55 .
 
 Physical v0.0.4 result: EJL acknowledgement, D4 Init, GetSocketID (02 with echoed EPSON-CTRL name), and Exit succeeded. Probe rejected valid extended socket reply. v0.0.5 accepts it and attempts OpenChannel, credit negotiation, read-only st status query, raw ST2 TLV decoding, CloseChannel and Exit. Paper count field 0x36 is not interpreted as a validated lifetime counter. No physical v0.0.5 verification yet.
+
+Physical v0.0.5 acceptance: full D4 OpenChannel, credit, ST2 read, CloseChannel and Exit successful, exit code 0. ST2 includes paper-count tag 0x36 (32 bytes), serial tag 0x40, ink tag 0x0f. v0.0.6 displays eight candidate little-endian uint32 slots; all-ones treated as unavailable. Baseline slots: unavailable, unavailable, 44962, 21429, 310, unavailable, 525, 0. Semantics and units require controlled printing/copying and comparison with vendor driver counters; no GLPI writes until verified. Avoid publishing unique serial number or machine name in fixtures.
