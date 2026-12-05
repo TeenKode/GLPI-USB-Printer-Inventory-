@@ -53,8 +53,69 @@ pub fn parse_usage(xml:&str)->Result<Usage,String>{
     if usage==Usage::default(){return Err("no recognized LEDM counters".into());}
     Ok(usage)
 }
+
+/// Decode a complete HTTP/1.x 200 response with explicit framing. No redirects,
+/// compressed bodies or connection-close ambiguity.
+pub fn http_body(raw:&[u8])->Result<Option<Vec<u8>>,String>{
+    const MAX:usize=280000;
+    if raw.len()>MAX{return Err("LEDM HTTP response too large".into());}
+    let Some(pos)=raw.windows(4).position(|w|w==b"\r\n\r\n") else{
+        if raw.len()>16384{return Err("LEDM HTTP headers too large".into());}
+        return Ok(None);
+    };
+    if pos>16384{return Err("LEDM HTTP headers too large".into());}
+    let header=std::str::from_utf8(&raw[..pos]).map_err(|_|"invalid HTTP header")?;
+    let mut lines=header.split("\r\n");
+    let status=lines.next().ok_or("missing HTTP status")?;
+    if !(status.starts_with("HTTP/1.0 200 ")||status.starts_with("HTTP/1.1 200 ")){return Err("LEDM HTTP status is not 200".into());}
+    let mut len=None;let mut chunked=false;
+    for line in lines{
+        let (key,value)=line.split_once(':').ok_or("malformed HTTP header")?;
+        let value=value.trim();
+        if key.eq_ignore_ascii_case("Content-Length"){
+            if len.is_some(){return Err("duplicate HTTP length".into());}
+            len=Some(value.parse::<usize>().map_err(|_|"invalid HTTP length")?);
+        }else if key.eq_ignore_ascii_case("Transfer-Encoding"){
+            if chunked||!value.eq_ignore_ascii_case("chunked"){return Err("unsupported transfer encoding".into());}
+            chunked=true;
+        }else if key.eq_ignore_ascii_case("Content-Encoding")&&!value.eq_ignore_ascii_case("identity"){
+            return Err("unsupported content encoding".into());
+        }
+    }
+    let mut body=&raw[pos+4..];
+    if chunked{
+        if len.is_some(){return Err("ambiguous HTTP framing".into());}
+        let mut out=Vec::new();
+        loop{
+            let Some(end)=body.windows(2).position(|w|w==b"\r\n") else{return Ok(None);};
+            if end>16{return Err("invalid HTTP chunk size".into());}
+            let n=usize::from_str_radix(std::str::from_utf8(&body[..end]).map_err(|_|"invalid HTTP chunk")?,16).map_err(|_|"invalid HTTP chunk")?;
+            body=&body[end+2..];
+            if n>262144 || out.len()+n>262144{return Err("LEDM body limit".into());}
+            if body.len()<n+2{return Ok(None);}
+            if &body[n..n+2]!=b"\r\n"{return Err("bad HTTP chunk delimiter or unsupported trailers".into());}
+            if n==0{
+                if body.len()!=2{return Err("unexpected HTTP tail".into());}
+                return Ok(Some(out));
+            }
+            out.extend_from_slice(&body[..n]);body=&body[n+2..];
+        }
+    }
+    let n=len.ok_or("HTTP response lacks explicit framing")?;
+    if n>262144{return Err("LEDM body limit".into());}
+    if body.len()<n{return Ok(None);}
+    if body.len()!=n{return Err("unexpected HTTP tail".into());}
+    Ok(Some(body.to_vec()))
+}
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn http_frames(){
+        let raw=b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+        assert_eq!(http_body(raw).unwrap(),Some(b"abc".to_vec()));
+        assert_eq!(http_body(&raw[..raw.len()-1]).unwrap(),None);
+        assert_eq!(http_body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n").unwrap(),Some(b"abc".to_vec()));
+        assert!(http_body(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n").is_err());
+    }
     #[test]fn usage(){
         let xml=r#"<u:ProductUsageDyn xmlns:u="urn:test"><u:PrinterSubunit><u:TotalImpressions>150</u:TotalImpressions><u:MonochromeImpressions>100</u:MonochromeImpressions><u:ColorImpressions>50</u:ColorImpressions></u:PrinterSubunit><u:CopyApplicationSubunit><u:TotalImpressions>20</u:TotalImpressions></u:CopyApplicationSubunit></u:ProductUsageDyn>"#;
         let u=parse_usage(xml).unwrap();
