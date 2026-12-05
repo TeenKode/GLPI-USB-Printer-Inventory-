@@ -1,31 +1,81 @@
-# Deployment fleet priorities — provisional, 2026-12-05
+# Fleet-driven compatibility roadmap — 2026-12-05
 
-The school has a previously reported GLPI inventory of 110 printer objects; this is not a verified count of distinct physical USB printers. The full row-level export is currently unavailable. Known models from operator reports and previous inventory context:
+Based on the operator's GLPI printer export: 111 records, including 92 USB-only, 10 Ethernet-only, 9 with neither flag. Excluding one synthetic USB test record yields 91 USB records. These are inventory objects/queues, not a verified unique physical-device count. Copies and shared queues must be deduplicated by verified hardware identity. The Ethernet-only devices should continue using existing GLPI SNMP monitoring. Nine unclassified records (including two FDM printers) are outside the initial scope.
 
-| Family | Known models | Priority / reason |
-|---|---|---|
-| Epson inkjet | L364, Stylus TX400 Series | P0: USB hardware diagnostics; L364 physical trace, TX400 protocol to validate |
-| Pantum | M6500 Series, M6500W Series | P0: known fleet models, verify vendor-specific USB status or PJL before use |
-| HP | LaserJet Professional P1102 | P0: host-based model, do not assume PJL PAGECOUNT works; investigate bidirectional driver/protocol |
-| Brother | DCP-1600, MFC-L2700DN | P0 for local USB instances; PJL or vendor status protocol only with evidence |
-| Epson | L18050 | Verify USB versus existing network SNMP; prioritize USB only if present |
-| Canon | MF440 Series, MF450 Series | Known network instances already monitored by GLPI; USB variants still need verification |
+Only aggregate model names and counts are retained here; no site names, serials, hostnames or individual asset identifiers.
 
-Names such as Brother_zav and HP040E3C63B06C are not reliable model identifiers. Other models and quantities remain unknown. No support claim or verified counters are implied by this list. Exclude 3D printers and synthetic test records; do not replace working network SNMP polling. Prioritize actual USB models by distinct physical assets and count after the full export is supplied.
+## USB model coverage targets
 
-## Read-only GLPI query
+| Manufacturer | Model or driver series | Objects |
+|---|---|---:|
+| Epson | L3100 | 3 |
+| Epson | L3210 | 3 |
+| Epson | L3250 | 3 |
+| Epson | L120 | 2 |
+| Epson | L1250 | 2 |
+| Epson | L312 | 2 |
+| Epson | L364 | 2 |
+| Epson | L1800 | 1 |
+| Epson | L18050 | 1 |
+| Epson | L200 | 1 |
+| Epson | L3050 | 1 |
+| Epson | L3070 | 1 |
+| Epson | L3150 | 1 |
+| Epson | L800 | 1 |
+| Epson | L805 | 1 |
+| Epson | Stylus TX400 | 1 |
+| Epson | SX430 | 1 |
+| HP | LaserJet Professional P1102 | 5 |
+| HP | LaserJet Professional P1102w | 3 |
+| HP | LaserJet P1005 | 2 |
+| HP | LaserJet Professional M1132 MFP | 2 |
+| HP | Ink Tank Wireless 410 | 1 |
+| HP | Laser MFP 131/133/135-138 | 1 |
+| HP | LaserJet 1020 | 1 |
+| HP | LaserJet MFP M28-M31 | 1 |
+| HP | LaserJet P2035 | 1 |
+| HP | LaserJet Pro MFP M125-M126 PCLmS | 1 |
+| HP | Universal Printing PS (actual model unknown) | 1 |
+| Brother | DCP-1600 | 3 |
+| Brother | DCP-L2520DW (includes copy queue) | 3 |
+| Brother | DCP-1510 | 2 |
+| Brother | DCP-1610W | 1 |
+| Brother | DCP-7025 | 1 |
+| Brother | DCP-L2500D | 1 |
+| Brother | DCP-T225 | 1 |
+| Brother | DCP-T510W | 1 |
+| Brother | MFC-L2700D | 1 |
+| Pantum | M6500 | 6 |
+| Pantum | M6500W | 3 |
+| Pantum | P2200 | 2 |
+| Pantum | BM2300 | 1 |
+| Pantum | M6550NW | 1 |
+| Canon | G2010 | 3 |
+| Canon | MF450 UFR II | 2 |
+| Canon | G1010 | 1 |
+| Canon | G3010 | 1 |
+| Canon | MF3010 | 1 |
+| Canon | MF3200 | 1 |
+| Canon | MG2500 | 1 |
+| Samsung | SCX-3400 | 2 |
+| Samsung | ML-2850 PCL6 | 1 |
+| Samsung | SCX-3200 | 1 |
+| Xerox | Phaser 3117 | 1 |
+| Xerox | WorkCentre 5021n | 1 |
+| Kyocera | FS-1020MFP GX (XPS) | 1 |
+| Katusha | M133 (PS) | 1 |
 
-```sql
-SELECT COALESCE(m.name,'(unknown)') AS manufacturer,
-       COALESCE(pm.name,'(unknown)') AS model,
-       p.have_usb, p.have_ethernet,
-       COUNT(*) AS glpi_objects
-FROM glpi_printers p
-LEFT JOIN glpi_manufacturers m ON m.id=p.manufacturers_id
-LEFT JOIN glpi_printermodels pm ON pm.id=p.printermodels_id
-WHERE p.is_deleted=0 AND p.is_template=0
-GROUP BY m.name,pm.name,p.have_usb,p.have_ethernet
-ORDER BY glpi_objects DESC,manufacturer,model;
-```
+Totals: Epson 27, HP 19, Brother 14, Pantum 13, Canon 10, Samsung 4, Xerox 2, Kyocera 1, Katusha 1. Sum 91. The first five vendors represent 83/91 = 91.2% of USB records, not demonstrated compatibility.
 
-The USB/Ethernet flags are hints, not proof of live transport. Validate against locally attached interfaces. Unknown models must not be assigned a generic protocol blindly. Physical acceptance requires device total comparison, repeatability, normal printing after query, stable serial matching, correct native GLPI association and preservation of existing agent behavior.
+## Priority and acceptance gates
+
+1. Epson: finish L364 regression and confirm counters against the device. Then target L3100/L3210/L3250, L120/L1250/L312 and remaining models. Use EWR read-only protocol references; avoid blindly applying EEPROM mappings from one model to another.
+2. HP: prioritize P1102/P1102w (8), P1005 and M1132 (4 more), then other models. Host-based models need explicit bidirectional protocol evidence; do not assume PJL or IPP support. Resolve the actual model behind Universal Printing PS.
+3. Brother: DCP-1600/DCP-1510/DCP-1610W and DCP-L2500D/L2520DW/MFC-L2700D families. Validate compatible PJL/vendor status; inkjet T-series may need different transport/protocol.
+4. Pantum: M6500/M6500W (9), then P2200, BM2300 and M6550NW. Investigate official driver protocols and compatible PJL only where advertised.
+5. Canon: G1010/G2010/G3010 and MG2500 inkjets, MF3010/MF3200, MF450 UFR II. Separate protocol families; no assumption that UFR II and CAPT support the same hardware counters.
+6. Samsung, Xerox, Kyocera, Katusha: investigate model-specific protocols after the five major vendors; no automatic cross-model inference.
+
+All model names derived from queue names are discovery hints, not hardware identity. Support means physical count comparison, normal printing after collection, repeatable measurements, verified serial identity, correct counter semantics, and safe native GLPI association. Track per-model status separately. No real counters may be exported before the relevant gates pass.
+
+Prior reference: docs/printer-protocol-research.md. Keep Windows 7 SP1/10/11 x86/x64, existing drivers, one Rust EXE, no reset/maintenance commands, and the installed GLPI Injector.
