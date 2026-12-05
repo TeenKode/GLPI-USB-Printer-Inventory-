@@ -25,7 +25,7 @@ fn supervised_mode(path:&std::ffi::OsStr, mode:&str)->Result<String,String>{
     let out=child.stdout.take().ok_or("worker stdout missing")?;
     let reader=std::thread::spawn(move || {
         let mut report=String::new();
-        out.take(16384).read_to_string(&mut report).map(|_|report)
+        out.take(65536).read_to_string(&mut report).map(|_|report)
     });
     let start=Instant::now();
     loop {
@@ -53,7 +53,7 @@ fn supervised_mode(path:&std::ffi::OsStr, mode:&str)->Result<String,String>{
     }
 }
 #[cfg(windows)]
-fn discover(probe:bool)->Result<(),String>{
+fn discover(probe:bool, overlapped:bool)->Result<(),String>{
     use usb_printer_collector::transport::{windows,usbprint::{is_epson_08d1,is_epson_usbprint}};
     use std::fmt::Write;
     let paths=windows::list_usbprint().map_err(|e|e.to_string())?;
@@ -70,7 +70,7 @@ fn discover(probe:bool)->Result<(),String>{
     for path in supported {
         attempted+=1;
         writeln!(report,"=== DEVICE {attempted}: {} ===",path.to_string_lossy()).unwrap();
-        match supervised(path,false) {
+        match if overlapped {supervised_mode(path,"--internal-epson-overlapped-worker")} else {supervised(path,false)} {
             Ok(output)=>report.push_str(&output),
             Err(e)=>{
                 errors+=1;
@@ -151,9 +151,11 @@ fn main(){
         #[cfg(windows)]
         (Some(a),Some(path),None) if a=="--probe-epson"=>supervised(&path,false).map(|r|print!("{r}")),
         #[cfg(windows)]
-        (Some(a),None,None) if a=="--list-usb"=>discover(false),
+        (Some(a),None,None) if a=="--list-usb"=>discover(false,false),
         #[cfg(windows)]
-        (Some(a),None,None) if a=="--probe-auto"=>discover(true),
+        (Some(a),None,None) if a=="--probe-auto"=>discover(true,false),
+        #[cfg(windows)]
+        (Some(a),None,None) if a=="--probe-overlapped-auto"=>discover(true,true),
         (Some(a),Some(path),None) if a=="--parse-st2-json"=>{
             match std::fs::read(path).map_err(|e|e.to_string()).and_then(|b|st2::parse_st2(&b).map_err(str::to_owned)){
                 Ok(status)=>{println!("{}",inventory::report("",timestamp(),"offline_fixture",0,0,&[inventory::epson_observation(&status)],&[]));Ok(())}
@@ -167,14 +169,14 @@ fn main(){
         #[cfg(windows)]
         (Some(a),Some(path),None) if a=="--internal-epson-id-worker"=>usb_printer_collector::transport::windows::identify_epson(&path).map_err(|e|{println!("ERROR={e}");e.to_string()}),
         #[cfg(windows)]
-        (Some(a),Some(path),None) if a=="--internal-epson-worker" || a=="--internal-epson-json-worker"=>{
+        (Some(a),Some(path),None) if a=="--internal-epson-worker" || a=="--internal-epson-json-worker" || a=="--internal-epson-overlapped-worker"=>{
             use usb_printer_collector::{transport::windows,providers::epson::session};
             let r=if a=="--internal-epson-json-worker" && !usb_printer_collector::transport::usbprint::is_epson_08d1(&path.to_string_lossy()) {
                 Err("unvalidated hardware profile; structured collection disabled".to_owned())
-            } else {windows::open_epson(&path).map_err(|e|e.to_string()).and_then(session::collect)};
+            } else if a=="--internal-epson-overlapped-worker" {windows::open_epson_overlapped(&path).map_err(|e|e.to_string()).and_then(session::collect)} else {windows::open_epson(&path).map_err(|e|e.to_string()).and_then(session::collect)};
             match r {Ok(s)=>{println!("D4_EXIT=OK");if a=="--internal-epson-json-worker"{println!("OBSERVATION_JSON={}",inventory::epson_observation(&s));}else{print_status(s);}Ok(())},Err(e)=>{println!("ERROR={e}");Err(e)}}
         }
-        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --parse-st2-json FILE | --collect | --list-usb | --identify-epson | --probe-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
+        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --parse-st2-json FILE | --collect | --list-usb | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
     };
     if let Err(e)=result{eprintln!("{e}");std::process::exit(1);}
 }
