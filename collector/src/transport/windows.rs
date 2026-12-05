@@ -185,9 +185,9 @@ impl Write for UsbPrint {
     }
     fn flush(&mut self)->io::Result<()> {Ok(())}
 }
-fn open_epson_handle(path:&OsStr,overlapped:bool)->io::Result<UsbPrint>{
+fn open_printer_handle(path:&OsStr,overlapped:bool)->io::Result<UsbPrint>{
     let requested=path.to_string_lossy();
-    if !is_epson_usbprint(&requested) || path.encode_wide().any(|c|c==0) {
+    if !super::usbprint::is_usbprint_path(&requested) || path.encode_wide().any(|c|c==0) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput,"unsupported USBPRINT device path"));
     }
     let actual=list_usbprint()?.into_iter().find(|p|p.to_string_lossy().eq_ignore_ascii_case(&requested))
@@ -203,12 +203,22 @@ fn open_epson_handle(path:&OsStr,overlapped:bool)->io::Result<UsbPrint>{
     println!("OPEN=OK API=CreateFileW/ReadFile/WriteFile MODE={}",if overlapped{"OVERLAPPED"}else{"SYNC"});
     Ok(UsbPrint{handle,trace_left:96,overlapped})
 }
+fn open_epson_handle(path:&OsStr,overlapped:bool)->io::Result<UsbPrint>{
+    if !is_epson_usbprint(&path.to_string_lossy()){
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,"not an Epson USBPRINT interface"));
+    }
+    open_printer_handle(path,overlapped)
+}
 fn read_identity(io:&UsbPrint)->io::Result<Vec<u8>> {
     // Microsoft documents a 4094 byte limit for certain USBPRINT devices.
     let mut buffer=vec![0u8;4094];
     let mut done=0u32;
-    let ok=unsafe{DeviceIoControl(io.handle.as_raw_handle(),0x220034,null_mut(),0,buffer.as_mut_ptr(),buffer.len() as u32,&mut done,null_mut())};
-    if ok==0 {return Err(io::Error::new(io::ErrorKind::Other,format!("IEEE1284 identity query: {}",io::Error::last_os_error())));}
+    if io.overlapped {
+        done=async_io(io.handle.as_raw_handle(),1500,false,|h,d,o|unsafe{DeviceIoControl(h,0x220034,null_mut(),0,buffer.as_mut_ptr(),buffer.len() as u32,d,o)})?;
+    } else {
+        let ok=unsafe{DeviceIoControl(io.handle.as_raw_handle(),0x220034,null_mut(),0,buffer.as_mut_ptr(),buffer.len() as u32,&mut done,null_mut())};
+        if ok==0 {return Err(io::Error::new(io::ErrorKind::Other,format!("IEEE1284 identity query: {}",io::Error::last_os_error())));}
+    }
     if done as usize>buffer.len(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid IEEE1284 byte count"));}
     buffer.truncate(done as usize);
     Ok(buffer)
@@ -237,6 +247,28 @@ pub fn open_epson_overlapped(path:&OsStr)->io::Result<UsbPrint>{
         return Err(io::Error::new(io::ErrorKind::InvalidInput,"overlapped probe requires validated 08D1 interface"));
     }
     open_epson_handle(path,true)
+}
+
+pub fn identify_printer(path:&OsStr)->io::Result<()> {
+    let io=open_printer_handle(path,true)?;
+    let raw=read_identity(&io)?;
+    let id=super::usbprint::parse_printer_identity(&raw).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
+    println!("MANUFACTURER={}\nMODEL={}\nCOMMAND_SET={}\nPJL_ADVERTISED={}",id.manufacturer,id.model,id.commands,id.has("PJL"));
+    Ok(())
+}
+pub fn probe_pjl(path:&OsStr)->Result<(),String>{
+    let io=open_printer_handle(path,true).map_err(|e|e.to_string())?;
+    let raw=read_identity(&io).map_err(|e|e.to_string())?;
+    let id=super::usbprint::parse_printer_identity(&raw).map_err(str::to_owned)?;
+    if !id.has("PJL"){return Err("PJL not explicitly advertised; no query sent".into());}
+    println!("MANUFACTURER={}\nMODEL={}\nCOMMAND_SET={}",id.manufacturer,id.model,id.commands);
+    // Explicit operator-selected diagnostic only. No generic model allowlist,
+    // no automatic publishing, no retry on a failed exchange.
+    require_idle().map_err(|e|e.to_string())?;
+    let token=format!("USBPI-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos());
+    let pages=crate::providers::pjl::collect(io,&token)?;
+    println!("PJL_ENGINE_PAGECOUNT={pages}\nSEMANTICS_VERIFIED=false\nGLPI_EXPORT=DISABLED");
+    Ok(())
 }
 
 #[cfg(test)]
