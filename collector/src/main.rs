@@ -167,6 +167,8 @@ fn main(){
         #[cfg(windows)]
         (Some(a),None,None) if a=="--identify-epson"=>identify_all_epson(),
         #[cfg(windows)]
+        (Some(a),None,None) if a=="--list-epson-interfaces"=>usb_printer_collector::transport::windows::list_epson_interfaces().map_err(|e|e.to_string()),
+        #[cfg(windows)]
         (Some(a),Some(path),None) if a=="--internal-epson-id-worker"=>usb_printer_collector::transport::windows::identify_epson(&path).map_err(|e|{println!("ERROR={e}");e.to_string()}),
         #[cfg(windows)]
         (Some(a),Some(path),None) if a=="--internal-epson-worker" || a=="--internal-epson-json-worker" || a=="--internal-epson-overlapped-worker"=>{
@@ -176,7 +178,7 @@ fn main(){
             } else if a=="--internal-epson-overlapped-worker" {windows::open_epson_overlapped(&path).map_err(|e|e.to_string()).and_then(session::collect)} else {windows::open_epson(&path).map_err(|e|e.to_string()).and_then(session::collect)};
             match r {Ok(s)=>{println!("D4_EXIT=OK");if a=="--internal-epson-json-worker"{println!("OBSERVATION_JSON={}",inventory::epson_observation(&s));}else{print_status(s);}Ok(())},Err(e)=>{println!("ERROR={e}");Err(e)}}
         }
-        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --parse-st2-json FILE | --collect | --list-usb | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
+        _=>{eprintln!("Usage: usb-printer-collector --version | --parse-st2 FILE | --parse-st2-json FILE | --collect | --list-usb | --list-epson-interfaces | --identify-epson | --probe-auto | --probe-overlapped-auto | --probe-epson USBPRINT_PATH (Windows; auto collection 08D1 only; explicit probe on other D4/BDC Epson models experimental)");std::process::exit(2);}
     };
     if let Err(e)=result{eprintln!("{e}");std::process::exit(1);}
 }
