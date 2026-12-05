@@ -1,6 +1,7 @@
 //! Windows USBPRINT transport. Synchronous device I/O is isolated in a
 //! supervised child process; never run the hardware worker as a service.
-use std::{ffi::OsStr,fs::{File,OpenOptions},io,os::windows::fs::OpenOptionsExt};
+use std::{ffi::OsStr,fs::File,io::{self,Read,Write}};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::ffi::OsString;
 use super::usbprint::{is_epson_08d1, split_multisz};
@@ -63,7 +64,45 @@ pub fn list_usbprint()->io::Result<Vec<OsString>> {
     }
     Err(io::Error::new(io::ErrorKind::Other,"USB interface list changed repeatedly"))
 }
-pub fn open_l364(path:&OsStr)->io::Result<File>{
+#[link(name="kernel32")]
+extern "system" {
+    fn CreateFileW(name:*const u16,access:u32,share:u32,security:*mut c_void,creation:u32,flags:u32,template:*mut c_void)->*mut c_void;
+    fn ReadFile(handle:*mut c_void,buffer:*mut u8,len:u32,done:*mut u32,overlapped:*mut c_void)->i32;
+    fn WriteFile(handle:*mut c_void,buffer:*const u8,len:u32,done:*mut u32,overlapped:*mut c_void)->i32;
+}
+pub struct UsbPrint { handle:File, trace_left:u8 }
+impl UsbPrint {
+    fn trace(&mut self, direction:&str, bytes:&[u8], requested:usize){
+        if self.trace_left==0 {return;}
+        self.trace_left-=1;
+        let hex=bytes.iter().take(64).map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("-");
+        println!("{direction} bytes={} requested={requested} HEX={hex}{}",bytes.len(),if bytes.len()>64{"..."}else{""});
+    }
+}
+impl Read for UsbPrint {
+    fn read(&mut self,buf:&mut[u8])->io::Result<usize>{
+        let n=u32::try_from(buf.len()).map_err(|_|io::Error::new(io::ErrorKind::InvalidInput,"read too large"))?;
+        let mut done=0;
+        let ok=unsafe{ReadFile(self.handle.as_raw_handle(),buf.as_mut_ptr(),n,&mut done,null_mut())};
+        if ok==0 {return Err(io::Error::last_os_error());}
+        if done>n {return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid ReadFile count"));}
+        self.trace("RX",&buf[..done as usize],buf.len());
+        Ok(done as usize)
+    }
+}
+impl Write for UsbPrint {
+    fn write(&mut self,buf:&[u8])->io::Result<usize>{
+        let n=u32::try_from(buf.len()).map_err(|_|io::Error::new(io::ErrorKind::InvalidInput,"write too large"))?;
+        let mut done=0;
+        let ok=unsafe{WriteFile(self.handle.as_raw_handle(),buf.as_ptr(),n,&mut done,null_mut())};
+        if ok==0 {return Err(io::Error::last_os_error());}
+        if done>n {return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid WriteFile count"));}
+        self.trace("TX",&buf[..done as usize],buf.len());
+        Ok(done as usize)
+    }
+    fn flush(&mut self)->io::Result<()> {Ok(())}
+}
+pub fn open_l364(path:&OsStr)->io::Result<UsbPrint>{
     let requested=path.to_string_lossy();
     if !is_epson_08d1(&requested) || path.encode_wide().any(|c|c==0) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput,"unsupported USBPRINT device path"));
@@ -71,7 +110,14 @@ pub fn open_l364(path:&OsStr)->io::Result<File>{
     let actual=list_usbprint()?.into_iter().find(|p|p.to_string_lossy().eq_ignore_ascii_case(&requested))
         .ok_or_else(||io::Error::new(io::ErrorKind::NotFound,"device is not present"))?;
     require_idle()?;
-    OpenOptions::new().read(true).write(true).share_mode(0).open(actual)
+    println!("QUEUE_IDLE=OK");
+    let wide:Vec<u16>=actual.encode_wide().chain(std::iter::once(0)).collect();
+    // Exactly the same open flags as the successful C# hardware prototype.
+    let h=unsafe{CreateFileW(wide.as_ptr(),0xc0000000,0,null_mut(),3,0,null_mut())};
+    if h as isize == -1 {return Err(io::Error::last_os_error());}
+    let handle=unsafe{File::from_raw_handle(h)};
+    println!("OPEN=OK API=CreateFileW/ReadFile/WriteFile");
+    Ok(UsbPrint{handle,trace_left:32})
 }
 
 #[cfg(test)]
