@@ -220,6 +220,47 @@ mod tests {
         }
     }
     #[test]
+    fn retries_extended_credit_only_after_successful_cleanup(){
+        let (trace,expected)=transcript(true);
+        let stream=trace.rx.into_inner();
+        let mut frames=Vec::new();
+        let mut offset=0;
+        while offset<stream.len(){
+            let n=usize::from(u16::from_be_bytes([stream[offset+2],stream[offset+3]]));
+            frames.push(stream[offset..offset+n].to_vec());
+            offset+=n;
+        }
+        for cleanup_ok in [true,false] {
+            let mut rx=std::collections::VecDeque::new();
+            rx.extend(frames[..4].iter().cloned());
+            for _ in 0..8 {rx.push_back(Vec::new());}
+            if cleanup_ok {
+                rx.extend(frames[7..].iter().cloned());
+                rx.extend(frames.iter().cloned());
+            } else {
+                for _ in 0..6 {rx.push_back(Vec::new());}
+            }
+            let mut io=ChunkTrace{rx,tx:Vec::new()};
+            let result=collect(&mut io);
+            let short=d4::control_command(4,&[2,2,0,1]).unwrap();
+            let full=d4::control_command(4,&[2,2,255,255,0,1]).unwrap();
+            let pos=expected.windows(short.len()).position(|w|w==short).unwrap();
+            let mut first=expected[..pos+short.len()].to_vec();
+            first.extend(d4::control_command(2,&[2,2]).unwrap());
+            first.extend(d4::control_command(8,&[]).unwrap());
+            if cleanup_ok {
+                assert_eq!(result.unwrap().paper_slots[2],Some(44962));
+                let mut second=expected.clone();
+                second.splice(pos..pos+short.len(),full);
+                first.extend(second);
+            } else {
+                assert!(result.unwrap_err().contains("cleanup:"));
+            }
+            assert_eq!(io.tx,first);
+            assert!(io.rx.is_empty());
+        }
+    }
+    #[test]
     fn extended_credit_form_changes_only_credit_request(){
         let (io,expected)=transcript(true);
         let mut s=Session{io,pending:Vec::new()};
