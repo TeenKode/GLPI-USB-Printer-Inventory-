@@ -1,6 +1,6 @@
 # Launcher v2: .NET 4.5+ required for asynchronous pipe reads.
 # Diagnostic only; no installation, task creation or GLPI transmission.
-param([string]$ReleaseTag = 'diagnostic-v0.0.15-86392c5', [switch]$CollectJson, [switch]$IdentifyOnly, [switch]$Overlapped, [switch]$FleetIdentity, [switch]$PjlSingle)
+param([string]$ReleaseTag = 'diagnostic-v0.0.15-86392c5', [switch]$CollectJson, [switch]$IdentifyOnly, [switch]$Overlapped, [switch]$FleetIdentity, [switch]$PjlSingle, [switch]$VendorSingle)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $report = New-Object 'System.Collections.Generic.List[string]'
@@ -54,6 +54,8 @@ try {
     # Limit child execution independently of the collector's internal watchdog.
     $commands = @('--version','--list-usb','--probe-auto')
     if (($IdentifyOnly -and $CollectJson) -or ($Overlapped -and ($IdentifyOnly -or $CollectJson)) -or ($FleetIdentity -and ($IdentifyOnly -or $CollectJson -or $Overlapped))) { throw 'Choose one diagnostic mode' }
+    if ($VendorSingle -and ($PjlSingle -or $FleetIdentity -or $IdentifyOnly -or $CollectJson -or $Overlapped)) { throw 'Choose one diagnostic mode' }
+    if ($VendorSingle) { $commands = @('--version','--list-usb','--probe-vendor-single') }
     if ($PjlSingle -and ($FleetIdentity -or $IdentifyOnly -or $CollectJson -or $Overlapped)) { throw 'Choose one diagnostic mode' }
     if ($PjlSingle) { $commands = @('--version','--list-usb','--probe-pjl-single') }
     if ($FleetIdentity) { $commands = @('--version','--list-usb','--identify-all-printers') }
