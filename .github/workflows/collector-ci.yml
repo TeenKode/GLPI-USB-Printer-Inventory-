@@ -36,6 +36,12 @@ jobs:
       - run: cargo +${{ matrix.toolchain }} test --locked --target ${{ matrix.target }}
       - run: cargo +${{ matrix.toolchain }} build --release --locked --target ${{ matrix.target }}
       - run: cargo +${{ matrix.toolchain }} run --release --locked --target ${{ matrix.target }} -- --version
+      - name: Verify JSON contract independently
+        shell: bash
+        run: |
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
+          python tests/check_inventory_json.py "target/${{ matrix.target }}/release/usb-printer-collector$suffix"
       - name: Exercise Windows discovery without requiring hardware
         if: runner.os == 'Windows'
         run: cargo +${{ matrix.toolchain }} run --release --locked --target ${{ matrix.target }} -- --list-usb
