@@ -10,7 +10,8 @@ impl<T: Read + Write> Session<T> {
         if n != bytes.len() { return Err("short USB write".into()); }
         Ok(())
     }
-    fn frame(&mut self) -> Result<Vec<u8>, String> {
+    fn frame(&mut self) -> Result<Vec<u8>, String> { self.frame_with_empty_limit(3) }
+    fn frame_with_empty_limit(&mut self, limit: usize) -> Result<Vec<u8>, String> {
         let mut empty=0;
         loop {
             if self.pending.len() >= 6 {
@@ -22,7 +23,7 @@ impl<T: Read + Write> Session<T> {
             let n = self.io.read(&mut bytes).map_err(|e| e.to_string())?;
             if n == 0 {
                 empty+=1;
-                if empty>=3 {return Err("empty USB read (3 consecutive reads)".into());}
+                if empty>=limit {return Err(format!("empty USB read ({limit} consecutive reads)"));}
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 continue;
             }
@@ -45,7 +46,8 @@ impl<T: Read + Write> Session<T> {
     }
     fn command(&mut self, op: u8, args: &[u8]) -> Result<Vec<u8>, String> {
         self.send(&d4::control_command(op, args)?).map_err(|e|format!("D4 command {op:02X} TX: {e}"))?;
-        let frame=self.frame().map_err(|e|format!("D4 command {op:02X} RX: {e}"))?;
+        // Credit request may respond slowly; do not retransmit it (credit is stateful).
+        let frame=self.frame_with_empty_limit(if op==4 {8} else {3}).map_err(|e|format!("D4 command {op:02X} RX: {e}"))?;
         Ok(d4::control_reply(&frame, op).map_err(|e|format!("D4 command {op:02X}: {e}"))?.to_vec())
     }
     fn collect(&mut self) -> Result<EpsonStatus, String> {
@@ -171,6 +173,39 @@ mod tests {
             assert_eq!(status.paper_slots[2],Some(44962));
             assert_eq!(session.io.tx,expected);
             assert!(session.pending.is_empty());
+            assert!(session.io.rx.is_empty());
+        }
+    }
+    #[test]
+    fn credit_wait_retries_reads_without_retransmitting_and_cleans_up() {
+        let (trace,expected)=transcript(true);
+        let stream=trace.rx.into_inner();
+        for fail in [false,true] {
+            let mut rx=std::collections::VecDeque::new();
+            let mut offset=0;
+            let mut i=0;
+            while offset<stream.len() {
+                let n=usize::from(u16::from_be_bytes([stream[offset+2],stream[offset+3]]));
+                if i==4 {
+                    for _ in 0..if fail {8} else {3} {rx.push_back(Vec::new());}
+                }
+                if !fail || !(4..=6).contains(&i) {rx.push_back(stream[offset..offset+n].to_vec());}
+                offset+=n;
+                i+=1;
+            }
+            let mut session=Session{io:ChunkTrace{rx,tx:Vec::new()},pending:Vec::new()};
+            let result=session.collect();
+            if fail {
+                assert!(result.unwrap_err().contains("D4 command 04 RX: empty USB read (8 consecutive reads)"));
+                let mut wanted=d4::EJL_INIT.to_vec();
+                for (op,args) in [(0,&[16][..]),(9,&b"EPSON-CTRL"[..]),(1,&[2,2,255,255,255,255,255,255,255,255][..]),(4,&[2,2,0,1][..]),(2,&[2,2][..]),(8,&[][..])] {
+                    wanted.extend(d4::control_command(op,args).unwrap());
+                }
+                assert_eq!(session.io.tx,wanted);
+            } else {
+                assert_eq!(result.unwrap().paper_slots[2],Some(44962));
+                assert_eq!(session.io.tx,expected);
+            }
             assert!(session.io.rx.is_empty());
         }
     }
