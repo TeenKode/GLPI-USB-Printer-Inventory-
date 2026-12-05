@@ -1,3 +1,4 @@
+# Launcher v2: .NET 4.5+ required for asynchronous pipe reads.
 # Diagnostic only; no installation, task creation or GLPI transmission.
 param([string]$ReleaseTag = 'diagnostic-v0.0.15-86392c5')
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,7 @@ try {
     else { throw ('Unsupported CPU: ' + $cpu) }
     $name = 'collector-' + $family + '-' + $arch + '.exe'
     if ($ReleaseTag -eq 'diagnostic-v0.0.15-86392c5') { $name = 'collector-' + $toolchain + '-' + $target + '.exe' }
-    $report.Add('=== NATIVE EPSON DIAGNOSTIC ===')
+    $report.Add('=== NATIVE EPSON DIAGNOSTIC (launcher v2) ===')
     $report.Add('COMPUTER=' + $env:COMPUTERNAME)
     $report.Add('WINDOWS=' + $os.Caption + ' ' + $v)
     $report.Add('ARCH=' + $arch)
@@ -53,21 +54,33 @@ try {
     # Limit child execution independently of the collector's internal watchdog.
     foreach ($arg in @('--version','--list-usb','--probe-auto')) {
         $report.Add('=== ' + $arg + ' ===')
-        $stdout = Join-Path $temp ('stdout-' + $arg + '.txt')
-        $stderr = Join-Path $temp ('stderr-' + $arg + '.txt')
-        $proc = Start-Process -FilePath $exe -ArgumentList $arg -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        # Own the process handle directly; Start-Process may return a null ExitCode.
+        $si = New-Object System.Diagnostics.ProcessStartInfo
+        $si.FileName = $exe
+        $si.Arguments = $arg
+        $si.UseShellExecute = $false
+        $si.CreateNoWindow = $true
+        $si.RedirectStandardOutput = $true
+        $si.RedirectStandardError = $true
+        $si.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $si.StandardErrorEncoding = [Text.Encoding]::UTF8
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $si
         try {
+            if (-not $proc.Start()) { throw 'Process start failed' }
+            # Keep draining both pipes while the process runs.
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
             if (-not $proc.WaitForExit(480000)) {
                 $proc.Kill()
+                [void]$proc.WaitForExit(3000)
                 throw 'Launcher timeout; check printer operation'
             }
-            $proc.Refresh()
             $exit = $proc.ExitCode
-            foreach ($file in @($stdout,$stderr)) {
-                if (Test-Path -LiteralPath $file) {
-                    $report.Add([IO.File]::ReadAllText($file))
-                }
-            }
+            if ($null -eq $exit) { throw 'Process exit status unavailable' }
+            if (-not $stdoutTask.Wait(3000) -or -not $stderrTask.Wait(3000)) { throw 'Output drain timeout' }
+            $report.Add($stdoutTask.Result)
+            $report.Add($stderrTask.Result)
             $report.Add('COMMAND_EXIT=' + $exit)
             if ($exit -ne 0) { throw ('Collector failed: ' + $arg) }
         } finally { $proc.Dispose() }
