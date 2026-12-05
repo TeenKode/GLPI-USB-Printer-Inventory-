@@ -2,9 +2,9 @@
 
 Read-only collection of hardware printer counters from Windows USB devices for GLPI 12. First target: Epson L364 (VID 04B8, PID 08D1). Brother follows once test hardware is available.
 
-## Current status — 0.0.2 diagnostic
+## Current status — 0.0.3 diagnostic
 
-USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Hardware counters not yet verified. No GLPI writes are implemented.
+USB detection confirmed on physical L364. Original Bidi test returned invalid argument because access was set to 8 rather than BIDI_ACCESS_USER (2). Corrected probe reports separate bind and query HRESULTs. Physical L364 test: bind and EnumSchema succeed with the HTTP namespace; seven identity properties exposed, no advertised counter. v0.0.3 enumerates native USBPRINT paths and tests opening only matching L364 paths while no queued jobs exist, with immediate close and no protocol I/O. Hardware counters not yet verified. No GLPI writes are implemented.
 
 ## Roadmap
 
@@ -20,3 +20,7 @@ USB detection confirmed on physical L364. Original Bidi test returned invalid ar
 Run `scripts/Epson-USB-Probe.ps1` in Windows PowerShell. For MeshCentral paste the script as a single statement block, accumulating output before printing. No additional packages required for this probe. No print jobs or EEPROM writes. Do not infer counters from queue statistics. Do not claim support before physical verification.
 
 References: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/bidispl/nf-bidispl-ibidispl2-binddevice ; https://docs.rs/crate/winapi/latest/source/src/um/winspool.rs ; https://github.com/Ircama/epson_print_conf
+
+### Deployment target
+
+Native self-contained Windows x86/x64 executable, no external runtimes, additional drivers or services. Deploy via GLPI Inventory Deploy; scheduled task under SYSTEM with install/update/uninstall and version detection. Windows 7 compatibility is a test target, not verified. Fail closed on busy devices and ambiguous mapping. Never send raw commands to the print spooler. USB I/O must have deadlines and cancellation before protocol reads are enabled.
