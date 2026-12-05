@@ -23,14 +23,38 @@ pub fn is_epson_usbprint(path: &str) -> bool {
         && mi.map_or(true,|m|m.len()==2 && m.bytes().all(|b|b.is_ascii_hexdigit()))
 }
 
-/// Require explicit Epson manufacturer and D4/BDC capabilities before an
-/// operator-directed experimental probe on an unvalidated hardware family.
-pub fn epson_d4_identity(raw: &[u8]) -> Result<&str,&'static str> {
+/// IEEE1284 identity is evidence of capabilities, not of counter semantics.
+#[derive(Debug,PartialEq,Eq)]
+pub struct EpsonIdentity<'a> {
+    pub model: &'a str,
+    pub commands: &'a str,
+}
+impl EpsonIdentity<'_> {
+    pub fn has(&self,wanted:&str)->bool {
+        self.commands.split(',').any(|c|c.trim().eq_ignore_ascii_case(wanted))
+    }
+    pub fn protocol(&self)->&'static str {
+        match (self.has("BDC"),self.has("D4"),self.has("END4")) {
+            (true,true,true)=>"D4_BDC_AND_END4",
+            (true,true,false)=>"D4_BDC",
+            (_,_,true)=>"END4_UNVALIDATED",
+            (true,false,false)=>"BDC_ONLY_UNVALIDATED",
+            _=>"UNKNOWN",
+        }
+    }
+}
+
+pub fn parse_epson_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str> {
     if raw.len()<3 {return Err("short IEEE1284 identity");}
     let payload=&raw[2..];
     let end=payload.iter().position(|&b|b==0).unwrap_or(payload.len());
-    let id=std::str::from_utf8(&payload[..end]).map_err(|_|"invalid IEEE1284 identity")?.trim_end_matches(['\r','\n']);
+    // IEEE1284 counts the length prefix itself; allow an optional trailing NUL.
+    let declared=usize::from(u16::from_be_bytes([raw[0],raw[1]]));
+    if declared!=end+2 {return Err("IEEE1284 length mismatch");}
+    if payload[end..].iter().any(|&b|b!=0){return Err("unexpected IEEE1284 tail");}
+    let id=std::str::from_utf8(&payload[..end]).map_err(|_|"invalid IEEE1284 identity")?.trim();
     if !id.bytes().all(|b|(32..=126).contains(&b)) {return Err("non-printable IEEE1284 identity");}
+    if !id.ends_with(';'){return Err("incomplete IEEE1284 identity");}
     let mut manufacturer=None;
     let mut model=None;
     let mut commands=None;
@@ -46,10 +70,13 @@ pub fn epson_d4_identity(raw: &[u8]) -> Result<&str,&'static str> {
         }
     }
     if !manufacturer.is_some_and(|m|m.eq_ignore_ascii_case("EPSON")) {return Err("manufacturer not confirmed");}
-    if !model.is_some_and(|m|!m.is_empty()){return Err("model not identified");}
-    let commands=commands.ok_or("missing IEEE1284 command set")?;
-    let has=|wanted:&str|commands.split(',').any(|c|c.trim().eq_ignore_ascii_case(wanted));
-    if !has("D4") || !has("BDC") {return Err("D4/BDC not advertised");}
+    let model=model.filter(|m|!m.is_empty()).ok_or("model not identified")?;
+    Ok(EpsonIdentity{model,commands:commands.unwrap_or("")})
+}
+
+pub fn epson_d4_identity(raw:&[u8])->Result<EpsonIdentity<'_>, &'static str> {
+    let id=parse_epson_identity(raw)?;
+    if !id.has("D4") || !id.has("BDC"){return Err("D4/BDC not advertised");}
     Ok(id)
 }
 
@@ -90,10 +117,27 @@ mod tests {
         for hw in ["VID_04B8&PID_123","VID_04B8&PID_123Z","VID_04B8&PID_1234&MI_0","VID_04B8&PID_1234&MI_01&OTHER"] {
             assert!(!is_epson_usbprint(&format!(r"\\?\USB#{hw}#instance{}",USBPRINT_SUFFIX)));
         }
-        assert!(epson_d4_identity(b"\0\x40MFG:EPSON;MDL:L3250;CMD:ESCPL2,BDC,D4,END4;\0").is_ok());
-        for bad in [&b"\0\x40MFG:EPSON;MDL:L3250;CMD:BDC,END4;"[..],&b"\0\x40MFG:OTHER;MDL:L3250;CMD:BDC,D4;"[..],&b"\0\x40MFG:EPSON;CMD:BDC,D4;"[..],&b"\0\x40MFG:EPSON;MFG:EPSON;MDL:L3250;CMD:BDC,D4;"[..]] {
-            assert!(epson_d4_identity(bad).is_err());
+        fn packet(id:&str)->Vec<u8>{
+            let mut raw=((id.len()+2) as u16).to_be_bytes().to_vec();
+            raw.extend_from_slice(id.as_bytes());
+            raw.push(0);
+            raw
         }
+        let raw=packet("MFG:EPSON;MDL:L3250;CMD:ESCPL2,BDC,D4,END4;");
+        let id=epson_d4_identity(&raw).unwrap();
+        assert_eq!(id.model,"L3250");
+        assert_eq!(id.protocol(),"D4_BDC_AND_END4");
+        let raw=packet("MANUFACTURER:EPSON;MODEL:XP test;COMMAND SET:BDC,END4;");
+        assert_eq!(parse_epson_identity(&raw).unwrap().protocol(),"END4_UNVALIDATED");
+        assert!(epson_d4_identity(&raw).is_err());
+        let raw=packet("MFG:EPSON;MDL:Other;");
+        assert_eq!(parse_epson_identity(&raw).unwrap().protocol(),"UNKNOWN");
+        for bad in ["MFG:OTHER;MDL:L3250;CMD:BDC,D4;","MFG:EPSON;CMD:BDC,D4;","MFG:EPSON;MFG:EPSON;MDL:L3250;CMD:BDC,D4;","MFG:EPSON;MDL:L3250;CMD:BDC,D4"] {
+            assert!(parse_epson_identity(&packet(bad)).is_err());
+        }
+        let mut raw=packet("MFG:EPSON;MDL:L3250;CMD:BDC,D4;");
+        raw[1]+=1;
+        assert!(parse_epson_identity(&raw).is_err());
     }
     #[test]
     fn multisz() {
