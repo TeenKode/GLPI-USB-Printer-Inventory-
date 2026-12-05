@@ -27,6 +27,19 @@ impl<T: Read + Write> Session<T> {
                 continue;
             }
             empty=0;
+            // USBPRINT can replay the complete response after returning its
+            // incomplete prefix (physical L364 trace, v0.0.16).
+            // Only replace an incomplete frame if the new read contains its
+            // exact prefix AND the entire declared frame. Normal fragments
+            // and coalesced replies continue through the stream buffer.
+            if self.pending.len() >= 6 {
+                let declared=usize::from(u16::from_be_bytes([self.pending[2],self.pending[3]]));
+                if self.pending.len()<declared && n>=declared
+                    && bytes[..n].starts_with(&self.pending) {
+                    println!("D4_RX_PREFIX_REPLAY={} COMPLETE={declared}",self.pending.len());
+                    self.pending.clear();
+                }
+            }
             self.pending.extend_from_slice(&bytes[..n]);
         }
     }
@@ -117,6 +130,49 @@ mod tests {
             expected.extend(d4::control_command(op,args).unwrap());
         }
         (Trace{rx:Cursor::new(rx),tx:Vec::new()},expected)
+    }
+    struct ChunkTrace { rx: std::collections::VecDeque<Vec<u8>>, tx: Vec<u8> }
+    impl Read for ChunkTrace {
+        fn read(&mut self,b:&mut[u8])->io::Result<usize>{
+            let Some(chunk)=self.rx.pop_front() else { return Ok(0); };
+            assert!(chunk.len()<=b.len());
+            b[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+    impl Write for ChunkTrace {
+        fn write(&mut self,b:&[u8])->io::Result<usize>{
+            self.tx.extend_from_slice(b);Ok(b.len())
+        }
+        fn flush(&mut self)->io::Result<()> {Ok(())}
+    }
+    #[test]
+    fn physical_init_prefix_replay_does_not_corrupt_next_reply(){
+        // Preserve USB read boundaries from the physical Windows 11 log.
+        let (trace,expected)=transcript(true);
+        let stream=trace.rx.into_inner();
+        for replay in [false,true] {
+            let mut rx=std::collections::VecDeque::new();
+            let mut offset=0;
+            let mut frame_number=0;
+            while offset<stream.len(){
+                let n=usize::from(u16::from_be_bytes([stream[offset+2],stream[offset+3]]));
+                let frame=&stream[offset..offset+n];
+                if frame_number==1 {
+                    assert_eq!(frame,&[0,0,0,9,1,0,0x80,0,0x10]);
+                    rx.push_back(frame[..8].to_vec());
+                    rx.push_back(if replay {frame.to_vec()} else {frame[8..].to_vec()});
+                } else {rx.push_back(frame.to_vec());}
+                offset+=n;
+                frame_number+=1;
+            }
+            let mut session=Session{io:ChunkTrace{rx,tx:Vec::new()},pending:Vec::new()};
+            let status=session.collect().unwrap();
+            assert_eq!(status.paper_slots[2],Some(44962));
+            assert_eq!(session.io.tx,expected);
+            assert!(session.pending.is_empty());
+            assert!(session.io.rx.is_empty());
+        }
     }
     #[test]
     fn empty_reads_identify_ejl_stage(){
